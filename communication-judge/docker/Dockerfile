@@ -22,7 +22,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         coreutils \
         bash \
+        git \
+        libcap-dev \
+        pkg-config \
         && rm -rf /var/lib/apt/lists/*
+
+# IOI isolate 沙箱（namespaces + cgroups）
+RUN git clone --depth 1 https://github.com/ioi/isolate.git /tmp/isolate && \
+    make -C /tmp/isolate install && \
+    rm -rf /tmp/isolate
 
 # 创建非 root 用户跑评测（更安全；MVP 阶段也方便后续接沙箱）
 RUN useradd -m -u 1000 -s /bin/bash judge
@@ -36,7 +44,8 @@ RUN find /opt/cj -type f \( \
         -name '*.cpp' -o -name '*.hpp' -o \
         -name '*.py' -o -name '*.java' \
     \) -exec sed -i 's/\r$//' {} + && \
-    chmod +x /opt/cj/scripts/*.sh /opt/cj/tests/*.sh /opt/cj/docker/*.sh
+    chmod +x /opt/cj/scripts/*.sh /opt/cj/tests/*.sh /opt/cj/docker/*.sh && \
+    chmod +x /opt/cj/scripts/cj_service.py
 
 # 预编译 judge 二进制
 RUN make -C /opt/cj/manager && \

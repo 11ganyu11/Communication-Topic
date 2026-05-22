@@ -1,72 +1,25 @@
-#include "../../manager/protocol.hpp"
-
-#include <fstream>
-#include <string>
-
-static int bit_length(int max_value) {
-    int bits = 0;
-    int t = 1;
-    while (t <= max_value) {
-        t <<= 1;
-        bits++;
-    }
-    return bits > 0 ? bits : 1;
-}
+#include "../../manager/checkerlib.hpp"
 
 int main(int argc, char** argv) {
-    using namespace cj;
-    if (argc < 2) verdict::ie("missing input");
+    cj::Checker ck(argc, argv);
 
-    int max_value = 0, x = 0, y = 0, threshold = 0;
-    {
-        std::ifstream fin(argv[1]);
-        if (!fin || !(fin >> max_value >> x >> y >> threshold)) verdict::ie("bad input");
-    }
-    if (max_value <= 0 || x < 0 || y < 0 || x > max_value || y > max_value) {
-        verdict::ie("x,y out of range");
-    }
+    auto [max_value, x, y, threshold] = ck.input().read<int, int, int, int>();
+    ck.require_input(max_value > 0, "max_value must be positive");
+    ck.require_input(0 <= x && x <= max_value, "x out of range");
+    ck.require_input(0 <= y && y <= max_value, "y out of range");
 
-    int max_bits = bit_length(max_value);
-    int expect = (x + y >= threshold) ? 1 : 0;
+    int max_bits = cj::bit_width(max_value);
+    int expected = (x + y >= threshold) ? 1 : 0;
 
-    limits().max_messages = max_bits * 2 + 10;
-    limits().read_timeout_ms = 1200;
+    ck.max_messages(max_bits * 2 + 10).timeout_ms(1200);
+    ck.alice().send(max_value, x);
+    ck.bob().send(max_value, y, threshold, max_bits);
 
-    Player alice(3, 4, "alice");
-    Player bob(5, 6, "bob");
+    int bits = ck.relay_bits("alice", "bob", max_bits);
+    int got = ck.bob().expect_bit_after("GE");
+    ck.require_eq(got, expected, "wrong GE");
 
-    alice.send_line(std::to_string(max_value) + " " + std::to_string(x));
-    bob.send_line(std::to_string(max_value) + " " + std::to_string(y) + " " +
-                  std::to_string(threshold) + " " + std::to_string(max_bits));
-
-    int bits = 0;
-    while (true) {
-        std::string msg = alice.recv_line();
-        if (msg == "DONE") {
-            bob.send_line("DONE");
-            break;
-        }
-        if (msg.size() != 5 || msg.substr(0, 4) != "BIT " ||
-            (msg[4] != '0' && msg[4] != '1')) {
-            verdict::wa("invalid alice message: " + msg);
-        }
-        bits++;
-        if (bits > max_bits) verdict::wa("too many bits");
-        bob.send_line(msg);
-    }
-
-    std::string ans = bob.recv_line();
-    if (ans.size() != 4 || ans.substr(0, 3) != "GE " ||
-        (ans[3] != '0' && ans[3] != '1')) {
-        verdict::wa("invalid bob answer format: " + ans);
-    }
-    int got = ans[3] - '0';
-    if (got != expect) {
-        verdict::wa("expected GE " + std::to_string(expect) +
-                    ", got " + std::to_string(got));
-    }
-
-    verdict::ac(100.0, "x+y=" + std::to_string(x + y) +
-                       ", threshold=" + std::to_string(threshold) +
-                       ", bits=" + std::to_string(bits));
+    ck.ac("x+y=" + std::to_string(x + y)
+          + ", threshold=" + std::to_string(threshold)
+          + ", bits=" + std::to_string(bits));
 }

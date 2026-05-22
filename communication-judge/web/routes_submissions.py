@@ -21,44 +21,57 @@ routes_submissions.py - 角色 B 负责的路由
     .java                       -> Java
 （取决于 compile.sh，新加语言时改那个文件）
 
-【可以扩展的功能（标了 TODO 的地方）】
-- 提交后异步评测 + 状态轮询（现在是同步，按一下要等几秒）
-- 排行榜
-- 代码高亮显示
+【原型职责】
+- 多语言源码接收、保存与异步入队
+- 结果页展示源码、测试点详情与完整通信日志
 """
 from __future__ import annotations
 
 import os
 import json
-import sqlite3
-import threading
 from datetime import datetime
 from pathlib import Path
 
 from flask import (
-    Blueprint, current_app, flash, make_response, redirect, render_template,
-    request, url_for,
+    Blueprint, current_app, flash, jsonify, make_response, redirect,
+    render_template, request, url_for,
 )
 from werkzeug.utils import secure_filename
 
-from auth_util import is_admin
+from auth_util import admin_required, current_user, is_admin
 from models import get_db
-from judger import JudgeResult, judge
+from judge_queue import (
+    enqueue_all_pending,
+    enqueue_submission,
+    judge_queue,
+    recover_stale_submissions,
+)
 from oj_util import (
     format_file_size,
     format_memory_used,
     format_time_used,
     language_from_filename,
     normalize_status,
+    pagination_items,
+    parse_communication_trace,
     parse_resource_maxima,
     parse_testcase_results,
+    public_judge_excerpt,
+    public_compile_excerpt,
     public_result_message,
+    testcase_failure_summary,
 )
 
 
 bp_submissions = Blueprint("submissions", __name__)
 
-SUBS_PER_PAGE = 30
+SUBS_PER_PAGE_OPTIONS = (10, 20, 30, 50)
+DEFAULT_SUBS_PER_PAGE = 30
+
+
+def _parse_subs_per_page() -> int:
+    raw = request.args.get("per_page", DEFAULT_SUBS_PER_PAGE, type=int)
+    return raw if raw in SUBS_PER_PAGE_OPTIONS else DEFAULT_SUBS_PER_PAGE
 NICKNAME_COOKIE = "cj_nickname"
 ALLOWED_EXTS = {"cpp", "cc", "cxx", "c", "py", "java"}
 CPP_EXTS = {"cpp", "cc", "cxx"}
@@ -72,9 +85,40 @@ def _allowed(filename: str) -> bool:
     return _ext_of(filename) in ALLOWED_EXTS
 
 
+def _highlight_language(filename: str, language: str | None = None) -> str:
+    ext = _ext_of(filename)
+    by_ext = {
+        "cpp": "cpp",
+        "cc": "cpp",
+        "cxx": "cpp",
+        "c": "c",
+        "py": "python",
+        "java": "java",
+    }
+    if ext in by_ext:
+        return by_ext[ext]
+    by_lang = {
+        "C++": "cpp",
+        "C": "c",
+        "Python": "python",
+        "Java": "java",
+    }
+    return by_lang.get(language or "", "plaintext")
+
+
+def _default_source_ext_for_user(db, user) -> str:
+    return "cpp"
+
+
+def _can_view_submission(row) -> bool:
+    """Prototype mode exposes source and communication logs for verification."""
+    return True
+
+
 def _submission_display(row) -> dict:
     """为列表展示补齐语言、文件大小、用时、内存等字段。"""
     d = dict(row)
+    can_view_source = _can_view_submission(d)
     path = d.get("alice_path") or ""
     fsize = d.get("file_size")
     if (not fsize) and path:
@@ -107,7 +151,10 @@ def _submission_display(row) -> dict:
     d["disp_score"] = (
         "—" if d["status"] in ("PENDING", "JUDGING") else f"{d['display_score']:.0f}"
     )
-    d["can_rejudge"] = bool(path) and Path(path).is_file()
+    d["can_view_source"] = can_view_source
+    d["can_rejudge"] = (
+        is_admin() and bool(path) and Path(path).is_file()
+    )
     return d
 
 
@@ -115,98 +162,22 @@ _SUBMISSION_LIST_SQL = (
     "SELECT s.id, s.nickname, s.status, s.score, s.created_at, s.problem_id, "
     "       s.alice_filename, s.alice_path, s.language, s.file_size, "
     "       s.time_used, s.memory_used, s.raw_output, "
-    "       p.title AS problem_title, p.memory_limit AS problem_memory_limit "
+    "       p.title AS problem_title, p.memory_limit AS problem_memory_limit, "
+    "       p.visibility AS problem_visibility "
     "FROM submissions s JOIN problems p ON p.id = s.problem_id "
 )
 
 
-def _judge_metrics(result: JudgeResult) -> tuple[float | None, int | None]:
-    """优先取各测试点 [metrics] 最大值，否则退回整次评测耗时。"""
-    max_time, max_mem = parse_resource_maxima(result.raw_output)
-    time_used = max_time if max_time is not None else result.time_used
-    if time_used is None and result.elapsed_sec > 0:
-        time_used = result.elapsed_sec
-    memory_used = max_mem if max_mem is not None else result.memory_used_kb
-    return time_used, memory_used
-
-
-def _execute_judge(db, sub, problem) -> JudgeResult:
-    """用已保存的源码对某次提交重新跑评测，并写回数据库。"""
-    db.execute("UPDATE submissions SET status = 'JUDGING' WHERE id = ?", (sub["id"],))
-    db.commit()
-
-    problem_dir = Path(current_app.config["PROBLEMS_DIR"]) / problem["problem_dir"]
-    result = judge(
-        run_sh=current_app.config["RUN_SH"],
-        problem_dir=str(problem_dir),
-        alice_src=sub["alice_path"],
-        bob_src=sub["bob_path"],
-    )
-    time_used, memory_used = _judge_metrics(result)
-    status = normalize_status(result.status, result.score)
+def _queue_submission(db, sid: int, *, detail: str = "已加入评测队列，请稍候。") -> None:
     db.execute(
-        "UPDATE submissions SET status = ?, score = ?, detail = ?, "
-        "raw_output = ?, judged_at = ?, time_used = ?, memory_used = ? WHERE id = ?",
-        (
-            status,
-            result.score,
-            result.detail,
-            result.raw_output,
-            datetime.utcnow(),
-            time_used,
-            memory_used,
-            sub["id"],
-        ),
+        "UPDATE submissions SET status = 'PENDING', score = 0, detail = ?, "
+        "raw_output = NULL, judged_at = NULL, time_used = NULL, memory_used = NULL, "
+        "judge_started_at = NULL, judge_error = NULL, judge_worker = NULL, "
+        "judge_sandbox = NULL WHERE id = ?",
+        (detail, sid),
     )
     db.commit()
-    return result
-
-
-def _run_judge_for_submission(app, sid: int) -> None:
-    """后台评测入口：使用独立 SQLite 连接，避免跨线程复用请求连接。"""
-    with app.app_context():
-        db = sqlite3.connect(app.config["DB_PATH"], detect_types=sqlite3.PARSE_DECLTYPES)
-        db.row_factory = sqlite3.Row
-        try:
-            sub = db.execute(
-                "SELECT s.*, p.problem_dir AS problem_dir "
-                "FROM submissions s JOIN problems p ON p.id = s.problem_id "
-                "WHERE s.id = ?",
-                (sid,),
-            ).fetchone()
-            if sub is None:
-                return
-            problem = db.execute(
-                "SELECT * FROM problems WHERE id = ?", (sub["problem_id"],)
-            ).fetchone()
-            if problem is None:
-                db.execute(
-                    "UPDATE submissions SET status = 'ENV', score = 0, detail = ?, judged_at = ? "
-                    "WHERE id = ?",
-                    ("题目不存在，无法评测。", datetime.utcnow(), sid),
-                )
-                db.commit()
-                return
-            _execute_judge(db, sub, problem)
-        except Exception as exc:
-            db.execute(
-                "UPDATE submissions SET status = 'ENV', score = 0, detail = ?, judged_at = ? "
-                "WHERE id = ?",
-                (f"后台评测异常：{exc}", datetime.utcnow(), sid),
-            )
-            db.commit()
-        finally:
-            db.close()
-
-
-def _start_judge_async(sid: int) -> None:
-    app = current_app._get_current_object()
-    thread = threading.Thread(
-        target=_run_judge_for_submission,
-        args=(app, sid),
-        daemon=True,
-    )
-    thread.start()
+    enqueue_submission(sid)
 
 
 def _submission_model(problem) -> str:
@@ -237,12 +208,17 @@ def submit(pid: int):
     ).fetchone()
     if problem is None:
         return render_template("error.html", code=404, msg=f"题目 #{pid} 不存在"), 404
+    if problem["visibility"] != "published" and not is_admin():
+        return render_template("error.html", code=404, msg=f"题目 #{pid} 不存在"), 404
 
     model = _submission_model(problem)
     function_header = _function_header(problem)
 
     def render_submit_form(status_code: int = 200, **extra):
-        saved_nick = (request.cookies.get(NICKNAME_COOKIE) or "").strip()
+        user = current_user()
+        saved_nick = (
+            user["username"] if user else (request.cookies.get(NICKNAME_COOKIE) or "").strip()
+        )
         recent_rows = db.execute(
             _SUBMISSION_LIST_SQL
             + "WHERE s.problem_id = ? ORDER BY s.id DESC LIMIT 15",
@@ -254,6 +230,7 @@ def submit(pid: int):
             "submission_model": model,
             "function_header": function_header,
             "default_nickname": saved_nick,
+            "default_source_ext": _default_source_ext_for_user(db, user),
             "recent_submissions": recent_submissions,
             "form": request.form,
         }
@@ -267,7 +244,8 @@ def submit(pid: int):
         return render_submit_form()[0]
 
     # ---- POST ----
-    nickname = (request.form.get("nickname") or "").strip()
+    user = current_user()
+    nickname = user["username"] if user else (request.form.get("nickname") or "").strip()
     communication = request.files.get("communication")
     source_code = (request.form.get("source_code") or "").strip()
     source_ext = (request.form.get("source_ext") or "").lower().strip(".")
@@ -275,6 +253,9 @@ def submit(pid: int):
     if not nickname:
         flash("请填写昵称", "danger")
         return render_submit_form(400)
+
+    if user and request.form.get("nickname") and request.form.get("nickname").strip() != user["username"]:
+        nickname = user["username"]
 
     has_upload = communication is not None and bool(communication.filename)
     has_paste = bool(source_code)
@@ -344,18 +325,68 @@ def submit(pid: int):
     language = language_from_filename(a_name)
     db.execute(
         "UPDATE submissions SET alice_path = ?, bob_path = ?, "
-        "language = ?, file_size = ?, status = 'JUDGING' WHERE id = ?",
-        (str(a_path), str(b_path), language, file_size, sub_id),
+        "language = ?, file_size = ?, status = 'PENDING', detail = ? WHERE id = ?",
+        (str(a_path), str(b_path), language, file_size, "已加入评测队列，请稍候。", sub_id),
     )
     db.commit()
 
-    _start_judge_async(sub_id)
+    enqueue_submission(sub_id)
 
     resp = make_response(
         redirect(url_for("submissions.submission_detail", sid=sub_id))
     )
     resp.set_cookie(NICKNAME_COOKIE, nickname, max_age=86400 * 365)
     return resp
+
+
+# ---------------- 状态轮询 API ----------------
+
+@bp_submissions.route("/submission/<int:sid>/status")
+def submission_status(sid: int):
+    db = get_db()
+    sub = db.execute(
+        "SELECT s.id, s.status, s.score, s.detail, s.judged_at, "
+        "s.time_used, s.memory_used, s.judge_started_at, s.judge_worker, "
+        "s.judge_sandbox, s.judge_error, "
+        "p.visibility AS problem_visibility "
+        "FROM submissions s JOIN problems p ON p.id = s.problem_id "
+        "WHERE s.id = ?",
+        (sid,),
+    ).fetchone()
+    if sub is None:
+        return {"error": "not_found"}, 404
+    if sub["problem_visibility"] != "published" and not is_admin():
+        return {"error": "not_found"}, 404
+
+    ahead = int(
+        db.execute(
+            "SELECT COUNT(*) "
+            "FROM submissions s JOIN problems p ON p.id = s.problem_id "
+            "WHERE s.status IN ('PENDING', 'JUDGING') AND s.id < ? "
+            "AND p.visibility = 'published'",
+            (sid,),
+        ).fetchone()[0]
+    )
+    queue_ahead = ahead + judge_queue.pending_count()
+
+    status = normalize_status(sub["status"], float(sub["score"] or 0))
+    done = status not in ("PENDING", "JUDGING")
+    return jsonify({
+        "id": sub["id"],
+        "status": status,
+        "score": float(sub["score"] or 0),
+        "display_score": 100.0 if status == "AC" else (float(sub["score"] or 0) if status in ("PENDING", "JUDGING") else 0.0),
+        "detail": sub["detail"] or "",
+        "judged_at": sub["judged_at"].isoformat() if sub["judged_at"] else None,
+        "time_used": sub["time_used"],
+        "memory_used": sub["memory_used"],
+        "judge_started_at": sub["judge_started_at"].isoformat() if sub["judge_started_at"] else None,
+        "judge_worker": sub["judge_worker"],
+        "judge_sandbox": sub["judge_sandbox"],
+        "judge_error": sub["judge_error"],
+        "queue_ahead": queue_ahead,
+        "done": done,
+    })
 
 
 # ---------------- 单次结果页 ----------------
@@ -365,36 +396,50 @@ def submission_detail(sid: int):
     db = get_db()
     sub = db.execute(
         "SELECT s.*, p.title AS problem_title, p.problem_dir AS problem_dir, "
-        "       p.memory_limit AS problem_memory_limit "
+        "       p.memory_limit AS problem_memory_limit, p.visibility AS problem_visibility "
         "FROM submissions s JOIN problems p ON p.id = s.problem_id "
         "WHERE s.id = ?",
         (sid,),
     ).fetchone()
     if sub is None:
         return render_template("error.html", code=404, msg=f"提交 #{sid} 不存在"), 404
+    if sub["problem_visibility"] != "published" and not is_admin():
+        return render_template("error.html", code=404, msg=f"提交 #{sid} 不存在"), 404
 
+    can_view_source = _can_view_submission(sub)
     sub_disp = _submission_display(sub)
 
-    # 读源码内容（截断防止超大）
     def _read_safe(path: str) -> str:
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
-                data = f.read(64 * 1024)
-            return data
+                return f.read(64 * 1024)
         except OSError:
             return "(无法读取源码)"
-    alice_code = _read_safe(sub["alice_path"])
-    bob_code   = _read_safe(sub["bob_path"])
+
+    if can_view_source:
+        alice_code = _read_safe(sub["alice_path"])
+        bob_code = _read_safe(sub["bob_path"])
+    else:
+        alice_code = bob_code = ""
 
     problem_dir = Path(current_app.config["PROBLEMS_DIR"]) / sub["problem_dir"]
     can_rejudge = (
-        Path(sub["alice_path"]).is_file()
+        is_admin()
+        and Path(sub["alice_path"]).is_file()
         and Path(sub["bob_path"]).is_file()
         and problem_dir.is_dir()
     )
     testcases = parse_testcase_results(sub["raw_output"] or "")
+    communication_trace = parse_communication_trace(sub["raw_output"])
+    failure_summary = testcase_failure_summary(testcases)
     same_source = sub["alice_path"] == sub["bob_path"]
-    show_raw_log = is_admin()
+    show_raw_log = True
+    judge_diag = {
+        "worker": sub["judge_worker"],
+        "sandbox": sub["judge_sandbox"],
+        "started_at": sub["judge_started_at"],
+        "error": sub["judge_error"],
+    }
 
     return render_template(
         "submission.html",
@@ -404,8 +449,21 @@ def submission_detail(sid: int):
         bob_code=bob_code,
         can_rejudge=can_rejudge,
         testcases=testcases,
+        communication_trace=communication_trace,
         same_source=same_source,
         show_raw_log=show_raw_log,
+        safe_log_excerpt=public_judge_excerpt(sub["raw_output"]),
+        failure_summary=failure_summary,
+        judge_diag=judge_diag,
+        can_view_source=can_view_source,
+        source_language_class=_highlight_language(
+            sub["alice_filename"], sub["language"]
+        ),
+        compile_excerpt=(
+            public_compile_excerpt(sub["raw_output"])
+            if can_view_source and sub_disp["status"] == "CE"
+            else ""
+        ),
         result_message=public_result_message(sub["status"], sub["detail"]),
     )
 
@@ -413,6 +471,7 @@ def submission_detail(sid: int):
 # ---------------- 重测 ----------------
 
 @bp_submissions.route("/submission/<int:sid>/rejudge", methods=["POST"])
+@admin_required
 def rejudge(sid: int):
     db = get_db()
     sub = db.execute(
@@ -440,15 +499,87 @@ def rejudge(sid: int):
         flash("题目数据目录不存在，无法重测。", "danger")
         return redirect(url_for("submissions.submission_detail", sid=sid))
 
-    db.execute(
-        "UPDATE submissions SET status = 'JUDGING', score = 0, detail = ?, raw_output = NULL, "
-        "judged_at = NULL, time_used = NULL, memory_used = NULL WHERE id = ?",
-        ("正在重新评测，请稍候刷新。", sid),
-    )
-    db.commit()
-    _start_judge_async(sid)
-    flash("已开始重新评测，请稍候。", "info")
+    _queue_submission(db, sid, detail="正在重新评测，请稍候刷新。")
+    flash("已加入评测队列，请稍候。", "info")
     return redirect(url_for("submissions.submission_detail", sid=sid))
+
+
+# ---------------- 管理员：评测队列 ----------------
+
+@bp_submissions.route("/admin/judge")
+@admin_required
+def admin_judge_queue():
+    db = get_db()
+    counts = {
+        row["status"]: row["n"]
+        for row in db.execute(
+            "SELECT status, COUNT(*) AS n FROM submissions "
+            "WHERE status IN ('PENDING', 'JUDGING', 'ENV') GROUP BY status"
+        ).fetchall()
+    }
+    job_counts = {
+        row["status"]: row["n"]
+        for row in db.execute(
+            "SELECT status, COUNT(*) AS n FROM judge_jobs GROUP BY status"
+        ).fetchall()
+    }
+    rows = db.execute(
+        "SELECT s.id, s.nickname, s.status, s.detail, s.created_at, s.judge_started_at, "
+        "       s.judge_worker, s.judge_error, s.judge_sandbox, p.title AS problem_title "
+        "FROM submissions s JOIN problems p ON p.id = s.problem_id "
+        "WHERE s.status IN ('PENDING', 'JUDGING', 'ENV') "
+        "ORDER BY s.id DESC LIMIT 80"
+    ).fetchall()
+    job_rows = db.execute(
+        """
+        SELECT j.id AS job_id, j.submission_id, j.status AS job_status,
+               j.priority, j.attempts, j.max_attempts, j.run_after,
+               j.locked_at, j.locked_by, j.last_error, j.updated_at,
+               s.status AS submission_status, s.nickname, p.title AS problem_title
+        FROM judge_jobs j
+        JOIN submissions s ON s.id = j.submission_id
+        JOIN problems p ON p.id = s.problem_id
+        WHERE j.status IN ('queued', 'running', 'failed')
+        ORDER BY
+            CASE j.status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,
+            j.priority DESC, j.run_after ASC, j.id ASC
+        LIMIT 80
+        """
+    ).fetchall()
+    return render_template(
+        "admin_judge.html",
+        counts=counts,
+        job_counts=job_counts,
+        rows=rows,
+        job_rows=job_rows,
+        queue_pending=judge_queue.pending_count(),
+        workers=int(current_app.config.get("JUDGE_WORKERS", 1)),
+    )
+
+
+@bp_submissions.route("/admin/judge/recover", methods=["POST"])
+@admin_required
+def admin_judge_recover():
+    stale = recover_stale_submissions(current_app)
+    pending = enqueue_all_pending(current_app)
+    flash(
+        f"已恢复 {stale} 条卡住评测，并将 {pending} 条等待中提交重新入队。",
+        "success",
+    )
+    return redirect(url_for("submissions.admin_judge_queue"))
+
+
+@bp_submissions.route("/admin/judge/requeue/<int:sid>", methods=["POST"])
+@admin_required
+def admin_judge_requeue(sid: int):
+    db = get_db()
+    sub = db.execute("SELECT id FROM submissions WHERE id = ?", (sid,)).fetchone()
+    if sub is None:
+        flash(f"提交 #{sid} 不存在。", "danger")
+        return redirect(url_for("submissions.admin_judge_queue"))
+    _queue_submission(db, sid, detail="管理员手动重新入队。")
+    flash(f"提交 #{sid} 已重新入队。", "info")
+    return redirect(url_for("submissions.admin_judge_queue"))
 
 
 # ---------------- 历史列表 ----------------
@@ -460,7 +591,9 @@ def submission_list():
     problem_query = (request.args.get("problem") or "").strip()
     nick = (request.args.get("nickname") or "").strip()
     status = (request.args.get("status") or "").strip().upper()
+    language = (request.args.get("language") or "").strip()
     page = request.args.get("page", 1, type=int)
+    per_page = _parse_subs_per_page()
     if page < 1:
         page = 1
 
@@ -469,6 +602,28 @@ def submission_list():
     }
     if status and status not in valid_status:
         status = ""
+
+    default_languages = ["C", "C++", "Python", "Java"]
+    db_languages = [
+        row["language"]
+        for row in db.execute(
+            "SELECT DISTINCT s.language "
+            "FROM submissions s JOIN problems p ON p.id = s.problem_id "
+            "WHERE COALESCE(s.language, '') != '' "
+            + ("" if is_admin() else "AND p.visibility = 'published' ")
+            + "ORDER BY s.language"
+        ).fetchall()
+    ]
+    language_options = sorted(
+        {lang for lang in [*default_languages, *db_languages] if lang}
+    )
+    if language and language not in language_options:
+        language = ""
+
+    scope = (request.args.get("scope") or "").strip().lower()
+    user = current_user()
+    if scope == "mine" and user:
+        nick = user["username"]
 
     cond, args = [], []
     if pid:
@@ -480,7 +635,8 @@ def submission_list():
             n = int(problem_query)
             cond.append(
                 "(p.id = ? OR "
-                "(SELECT COUNT(*) FROM problems p2 WHERE p2.id <= p.id) = ? OR "
+                "(SELECT COUNT(*) FROM problems p2 "
+                "WHERE p2.visibility = 'published' AND p2.id <= p.id) = ? OR "
                 "p.title LIKE ? OR p.problem_dir LIKE ?)"
             )
             args.extend([n, n, like, like])
@@ -488,11 +644,20 @@ def submission_list():
             cond.append("(p.title LIKE ? OR p.problem_dir LIKE ?)")
             args.extend([like, like])
     if nick:
-        cond.append("s.nickname LIKE ?")
-        args.append(f"%{nick}%")
+        if scope == "mine" and user:
+            cond.append("s.nickname = ?")
+            args.append(nick)
+        else:
+            cond.append("s.nickname LIKE ?")
+            args.append(f"%{nick}%")
     if status:
         cond.append("s.status = ?")
         args.append(status)
+    if language:
+        cond.append("s.language = ?")
+        args.append(language)
+    if not is_admin():
+        cond.append("p.visibility = 'published'")
     where_sql = ("WHERE " + " AND ".join(cond)) if cond else ""
 
     total_count = int(
@@ -503,18 +668,21 @@ def submission_list():
             args,
         ).fetchone()[0]
     )
-    total_pages = max(1, (total_count + SUBS_PER_PAGE - 1) // SUBS_PER_PAGE)
+    total_pages = max(1, (total_count + per_page - 1) // per_page) if total_count else 1
     if page > total_pages:
         page = total_pages
-    offset = (page - 1) * SUBS_PER_PAGE
+    offset = (page - 1) * per_page
 
     rows = db.execute(
         _SUBMISSION_LIST_SQL + f"{where_sql} ORDER BY s.id DESC LIMIT ? OFFSET ?",
-        [*args, SUBS_PER_PAGE, offset],
+        [*args, per_page, offset],
     ).fetchall()
     submissions = [_submission_display(r) for r in rows]
+    has_in_progress = any(
+        s["status"] in ("PENDING", "JUDGING") for s in submissions
+    )
 
-    list_query: dict = {}
+    list_query: dict = {"per_page": per_page}
     if pid:
         list_query["problem_id"] = pid
     elif problem_query:
@@ -523,26 +691,30 @@ def submission_list():
         list_query["nickname"] = nick
     if status:
         list_query["status"] = status
+    if language:
+        list_query["language"] = language
+    if scope == "mine":
+        list_query["scope"] = "mine"
 
     return render_template(
         "submissions.html",
         submissions=submissions,
         filter_pid=pid,
         filter_problem=problem_query if problem_query else (str(pid) if pid else ""),
-        filter_nick=nick,
+        filter_nick=nick if scope != "mine" else "",
         filter_status=status,
+        filter_language=language,
+        filter_scope=scope if scope == "mine" else "",
         page=page,
         total_pages=total_pages,
         total_count=total_count,
+        per_page=per_page,
+        per_page_options=SUBS_PER_PAGE_OPTIONS,
+        pagination_items=pagination_items(page, total_pages),
+        has_prev=page > 1,
+        has_next=page < total_pages,
         list_query=list_query,
         status_options=sorted(valid_status),
+        language_options=language_options,
+        has_in_progress=has_in_progress,
     )
-
-
-# ---------------- TODO（B 可选扩展）----------------
-# @bp_submissions.route("/submission/<int:sid>/rejudge", methods=["POST"])
-# def rejudge(sid: int):
-#     ... 重新调 judge() 然后更新记录
-#
-# 异步队列：把第 3 步的 judge() 调用换成投递任务，
-# 路由立刻返回 sub_id 让前端轮询 status

@@ -25,10 +25,76 @@
     </div>
 
     <div class="mb-3">
+        <label class="form-label">难度</label>
+        <select name="difficulty" class="form-select">
+            {% for d in difficulty_options %}
+            <option value="{{ d }}" {% if (form.difficulty if form else problem.difficulty if problem else '') == d %}selected{% endif %}>
+                {{ d if d else '未设置' }}
+            </option>
+            {% endfor %}
+        </select>
+    </div>
+
+    {% set current_visibility = (form.visibility if form else problem.visibility if problem else visibility_default|default('draft')) or 'draft' %}
+    <div class="mb-3">
+        <label class="form-label">发布状态</label>
+        <select name="visibility" class="form-select">
+            {% for v in visibility_options %}
+            <option value="{{ v }}" {% if current_visibility == v %}selected{% endif %}>
+                {{ visibility_labels[v] }}
+            </option>
+            {% endfor %}
+        </select>
+        <div class="form-text">
+            草稿和隐藏题仅管理员可见；已发布题会出现在公开题库，并允许用户提交。
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">题目标签</label>
+        <input type="text" name="tags" class="form-control"
+               value="{{ (form.tags if form else problem.tags if problem else '') or '' }}"
+               placeholder="例如：二进制, 信息传递, 函数式">
+        <div class="form-text">多个标签用空格、逗号或分号分隔。</div>
+    </div>
+
+    <div class="mb-3">
         <label class="form-label">题面（Markdown） <span class="text-danger">*</span></label>
         <textarea name="statement" class="form-control" rows="8" required
                   placeholder="题面建议用五个 ## 标题：题目背景、题目描述、输入格式、输出格式、说明">{{ (form.statement if form else problem.statement if problem else '') or '' }}</textarea>
     </div>
+
+    <section class="form-section-panel mb-3">
+        <div class="form-section-title">交互协议与通信格式</div>
+            <div class="mb-3">
+                <label class="form-label">协议模式</label>
+                <input type="text" name="protocol_mode" class="form-control"
+                       value="{{ (form.protocol_mode if form else protocol_mode_default|default('')) or '' }}"
+                       placeholder="例如：line_text / binary_u32le / cpp_functions">
+            </div>
+            <div class="mb-3">
+                <label class="form-label">交互协议说明</label>
+                <textarea name="protocol_doc" class="form-control" rows="5"
+                          placeholder="描述 Alice、Bob、评测器之间如何交换信息，以及何时结束通信。">{{ (form.protocol_doc if form else protocol_doc_default|default('')) or '' }}</textarea>
+            </div>
+            <div class="row">
+                <div class="col-lg-6 mb-3">
+                    <label class="form-label">角色与进程模型</label>
+                    <textarea name="role_description" class="form-control" rows="5"
+                              placeholder="例如：同一份源码会分别作为 alice/bob 运行；checker 通过 fd 3/4/5/6 与两端通信。">{{ (form.role_description if form else role_description_default|default('')) or '' }}</textarea>
+                </div>
+                <div class="col-lg-6 mb-3">
+                    <label class="form-label">通信格式定义</label>
+                    <textarea name="communication_format" class="form-control" rows="5"
+                              placeholder="例如：一行一个命令，BIT 0 / BIT 1 / DONE；每条消息后必须 flush。">{{ (form.communication_format if form else communication_format_default|default('')) or '' }}</textarea>
+                </div>
+            </div>
+            <div class="mb-0">
+                <label class="form-label">消息格式 / 约束</label>
+                <textarea name="message_format" class="form-control" rows="4"
+                          placeholder="例如：最大消息数、二进制帧长度、非法格式的判定方式。">{{ (form.message_format if form else message_format_default|default('')) or '' }}</textarea>
+            </div>
+    </section>
 
     {% set current_submission_model = (form.submission_model if form else submission_model_default|default('process_io')) or 'process_io' %}
     <div class="mb-3">
@@ -42,7 +108,7 @@
             </option>
         </select>
         <div class="form-text">
-            multi-pass / 洛谷风格通信题通常选择「C++ 函数式提交」，并在下方提供选手需要 include 的头文件。
+            函数式通信题选择「C++ 函数式提交」，并在下方提供选手需要 include 的头文件。
         </div>
     </div>
 
@@ -109,10 +175,27 @@
     </div>
 
     <div class="mb-3">
-        <label class="form-label">
-            checker.cpp 源代码 <span class="text-danger">*</span>
-        </label>
-        <textarea name="checker_src" class="form-control font-monospace" rows="12" required>{{ (form.checker_src if form else checker_src_default|default('')) or '' }}</textarea>
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <label class="form-label mb-0">
+                checker.cpp 源代码 <span class="text-danger">*</span>
+            </label>
+            <div class="d-flex align-items-center gap-2">
+                <select class="form-select form-select-sm checker-template-select"
+                        data-checker-template>
+                    <option value="">checker 模板</option>
+                    <option value="relay_bits_int">Alice 传 BIT，Bob 输出整数</option>
+                    <option value="alice_int_bob_int">Alice 输出整数，Bob 输出整数</option>
+                    <option value="binary_ping">二进制帧通信</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-secondary"
+                        data-insert-checker-template>插入</button>
+            </div>
+        </div>
+        <textarea name="checker_src" class="form-control font-monospace" rows="12" required
+                  data-checker-code>{{ (form.checker_src if form else checker_src_default|default('')) or '' }}</textarea>
+        <div class="form-text">
+            推荐使用 <code>#include "checkerlib.hpp"</code>。系统编译 checker 时会自动加入 manager 头文件目录。
+        </div>
     </div>
 
     {% if is_edit %}
@@ -127,12 +210,11 @@
     </div>
     {% else %}
     <div class="mb-3">
-        <label class="form-label">测试点压缩包 <span class="text-danger">*</span></label>
-        <input type="file" name="testdata_zip" class="form-control" accept=".zip"
-               required>
+        <label class="form-label">测试点压缩包</label>
+        <input type="file" name="testdata_zip" class="form-control" accept=".zip">
         <div class="form-text">
             只支持 <code>.zip</code>，包内每个文本文件为一个测试点，按文件名排序导入。
-            目录结构会被忽略。
+            目录结构会被忽略；也可以先不上传，题目录入后再到“管理测试点”页面追加。
         </div>
     </div>
     {% endif %}

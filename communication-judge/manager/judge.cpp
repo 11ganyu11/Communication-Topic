@@ -26,6 +26,8 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
+#include <cstdint>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -35,8 +37,17 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <vector>
 #include <sys/resource.h>
 #include <sys/wait.h>
+#ifdef __linux__
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sched.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#endif
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -87,6 +98,16 @@ void make_pipe(int fds[2]) {
     if (::pipe(fds) < 0) die("pipe() failed");
 }
 
+long env_long(const char* name, long fallback, long lo, long hi) {
+    const char* raw = std::getenv(name);
+    if (!raw || !*raw) return fallback;
+    char* end = nullptr;
+    errno = 0;
+    long v = std::strtol(raw, &end, 10);
+    if (errno != 0 || end == raw || *end != '\0') return fallback;
+    return std::max(lo, std::min(hi, v));
+}
+
 void set_rlimits(double cpu_sec, long mem_mb) {
     struct rlimit r;
 
@@ -105,13 +126,323 @@ void set_rlimits(double cpu_sec, long mem_mb) {
     r.rlim_cur = r.rlim_max = (rlim_t)128 * 1024 * 1024;
     setrlimit(RLIMIT_STACK, &r);
 
-    // 禁止写大文件（MVP 简化：允许 64 MB 临时文件）
-    r.rlim_cur = r.rlim_max = (rlim_t)64 * 1024 * 1024;
+    // 限制写大文件，默认 64 MB，可由 CJ_FSIZE_KB 调整。
+    long fsize_kb = env_long("CJ_FSIZE_KB", 64 * 1024, 1024, 1024 * 1024);
+    r.rlim_cur = r.rlim_max = (rlim_t)fsize_kb * 1024;
     setrlimit(RLIMIT_FSIZE, &r);
 
     // 进程/线程数（Java 等运行时需较多 pthread；仍限制防 fork 炸弹）
-    r.rlim_cur = r.rlim_max = 512;
+    long max_proc = env_long("CJ_MAX_PROC", 256, 8, 2048);
+    r.rlim_cur = r.rlim_max = (rlim_t)max_proc;
     setrlimit(RLIMIT_NPROC, &r);
+}
+
+bool is_elf_file(const std::string& path) {
+    unsigned char magic[4] = {0, 0, 0, 0};
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    ssize_t n = ::read(fd, magic, sizeof(magic));
+    ::close(fd);
+    return n == 4 && magic[0] == 0x7f && magic[1] == 'E'
+        && magic[2] == 'L' && magic[3] == 'F';
+}
+
+#ifdef __linux__
+sock_filter bpf_stmt(uint16_t code, uint32_t k) {
+    sock_filter f{};
+    f.code = code;
+    f.k = k;
+    return f;
+}
+
+sock_filter bpf_jump(uint16_t code, uint32_t k, uint8_t jt, uint8_t jf) {
+    sock_filter f{};
+    f.code = code;
+    f.jt = jt;
+    f.jf = jf;
+    f.k = k;
+    return f;
+}
+
+void allow_syscall(std::vector<sock_filter>& filter, int nr) {
+    filter.push_back(bpf_jump(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 1));
+    filter.push_back(bpf_stmt(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+}
+
+bool install_seccomp_filter() {
+#if defined(__x86_64__)
+    std::vector<sock_filter> filter;
+    filter.reserve(180);
+
+    filter.push_back(
+        bpf_stmt(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(seccomp_data, arch))
+    );
+    filter.push_back(
+        bpf_jump(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0)
+    );
+    filter.push_back(bpf_stmt(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS));
+    filter.push_back(
+        bpf_stmt(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(seccomp_data, nr))
+    );
+
+#ifdef __NR_read
+    allow_syscall(filter, __NR_read);
+#endif
+#ifdef __NR_write
+    allow_syscall(filter, __NR_write);
+#endif
+#ifdef __NR_readv
+    allow_syscall(filter, __NR_readv);
+#endif
+#ifdef __NR_writev
+    allow_syscall(filter, __NR_writev);
+#endif
+#ifdef __NR_pread64
+    allow_syscall(filter, __NR_pread64);
+#endif
+#ifdef __NR_pwrite64
+    allow_syscall(filter, __NR_pwrite64);
+#endif
+#ifdef __NR_open
+    allow_syscall(filter, __NR_open);
+#endif
+#ifdef __NR_openat
+    allow_syscall(filter, __NR_openat);
+#endif
+#ifdef __NR_close
+    allow_syscall(filter, __NR_close);
+#endif
+#ifdef __NR_stat
+    allow_syscall(filter, __NR_stat);
+#endif
+#ifdef __NR_fstat
+    allow_syscall(filter, __NR_fstat);
+#endif
+#ifdef __NR_lstat
+    allow_syscall(filter, __NR_lstat);
+#endif
+#ifdef __NR_newfstatat
+    allow_syscall(filter, __NR_newfstatat);
+#endif
+#ifdef __NR_statx
+    allow_syscall(filter, __NR_statx);
+#endif
+#ifdef __NR_lseek
+    allow_syscall(filter, __NR_lseek);
+#endif
+#ifdef __NR_mmap
+    allow_syscall(filter, __NR_mmap);
+#endif
+#ifdef __NR_mprotect
+    allow_syscall(filter, __NR_mprotect);
+#endif
+#ifdef __NR_munmap
+    allow_syscall(filter, __NR_munmap);
+#endif
+#ifdef __NR_mremap
+    allow_syscall(filter, __NR_mremap);
+#endif
+#ifdef __NR_madvise
+    allow_syscall(filter, __NR_madvise);
+#endif
+#ifdef __NR_brk
+    allow_syscall(filter, __NR_brk);
+#endif
+#ifdef __NR_access
+    allow_syscall(filter, __NR_access);
+#endif
+#ifdef __NR_faccessat
+    allow_syscall(filter, __NR_faccessat);
+#endif
+#ifdef __NR_faccessat2
+    allow_syscall(filter, __NR_faccessat2);
+#endif
+#ifdef __NR_readlink
+    allow_syscall(filter, __NR_readlink);
+#endif
+#ifdef __NR_readlinkat
+    allow_syscall(filter, __NR_readlinkat);
+#endif
+#ifdef __NR_getcwd
+    allow_syscall(filter, __NR_getcwd);
+#endif
+#ifdef __NR_arch_prctl
+    allow_syscall(filter, __NR_arch_prctl);
+#endif
+#ifdef __NR_set_tid_address
+    allow_syscall(filter, __NR_set_tid_address);
+#endif
+#ifdef __NR_set_robust_list
+    allow_syscall(filter, __NR_set_robust_list);
+#endif
+#ifdef __NR_rseq
+    allow_syscall(filter, __NR_rseq);
+#endif
+#ifdef __NR_rt_sigaction
+    allow_syscall(filter, __NR_rt_sigaction);
+#endif
+#ifdef __NR_rt_sigprocmask
+    allow_syscall(filter, __NR_rt_sigprocmask);
+#endif
+#ifdef __NR_rt_sigreturn
+    allow_syscall(filter, __NR_rt_sigreturn);
+#endif
+#ifdef __NR_sigaltstack
+    allow_syscall(filter, __NR_sigaltstack);
+#endif
+#ifdef __NR_ioctl
+    allow_syscall(filter, __NR_ioctl);
+#endif
+#ifdef __NR_fcntl
+    allow_syscall(filter, __NR_fcntl);
+#endif
+#ifdef __NR_poll
+    allow_syscall(filter, __NR_poll);
+#endif
+#ifdef __NR_ppoll
+    allow_syscall(filter, __NR_ppoll);
+#endif
+#ifdef __NR_select
+    allow_syscall(filter, __NR_select);
+#endif
+#ifdef __NR_pselect6
+    allow_syscall(filter, __NR_pselect6);
+#endif
+#ifdef __NR_epoll_create1
+    allow_syscall(filter, __NR_epoll_create1);
+#endif
+#ifdef __NR_epoll_ctl
+    allow_syscall(filter, __NR_epoll_ctl);
+#endif
+#ifdef __NR_epoll_wait
+    allow_syscall(filter, __NR_epoll_wait);
+#endif
+#ifdef __NR_epoll_pwait
+    allow_syscall(filter, __NR_epoll_pwait);
+#endif
+#ifdef __NR_dup
+    allow_syscall(filter, __NR_dup);
+#endif
+#ifdef __NR_dup2
+    allow_syscall(filter, __NR_dup2);
+#endif
+#ifdef __NR_dup3
+    allow_syscall(filter, __NR_dup3);
+#endif
+#ifdef __NR_getpid
+    allow_syscall(filter, __NR_getpid);
+#endif
+#ifdef __NR_getppid
+    allow_syscall(filter, __NR_getppid);
+#endif
+#ifdef __NR_gettid
+    allow_syscall(filter, __NR_gettid);
+#endif
+#ifdef __NR_getuid
+    allow_syscall(filter, __NR_getuid);
+#endif
+#ifdef __NR_geteuid
+    allow_syscall(filter, __NR_geteuid);
+#endif
+#ifdef __NR_getgid
+    allow_syscall(filter, __NR_getgid);
+#endif
+#ifdef __NR_getegid
+    allow_syscall(filter, __NR_getegid);
+#endif
+#ifdef __NR_getrandom
+    allow_syscall(filter, __NR_getrandom);
+#endif
+#ifdef __NR_clock_gettime
+    allow_syscall(filter, __NR_clock_gettime);
+#endif
+#ifdef __NR_clock_getres
+    allow_syscall(filter, __NR_clock_getres);
+#endif
+#ifdef __NR_times
+    allow_syscall(filter, __NR_times);
+#endif
+#ifdef __NR_uname
+    allow_syscall(filter, __NR_uname);
+#endif
+#ifdef __NR_sysinfo
+    allow_syscall(filter, __NR_sysinfo);
+#endif
+#ifdef __NR_prlimit64
+    allow_syscall(filter, __NR_prlimit64);
+#endif
+#ifdef __NR_getrlimit
+    allow_syscall(filter, __NR_getrlimit);
+#endif
+#ifdef __NR_futex
+    allow_syscall(filter, __NR_futex);
+#endif
+#ifdef __NR_nanosleep
+    allow_syscall(filter, __NR_nanosleep);
+#endif
+#ifdef __NR_sched_yield
+    allow_syscall(filter, __NR_sched_yield);
+#endif
+#ifdef __NR_execve
+    allow_syscall(filter, __NR_execve);
+#endif
+#ifdef __NR_execveat
+    allow_syscall(filter, __NR_execveat);
+#endif
+#ifdef __NR_exit
+    allow_syscall(filter, __NR_exit);
+#endif
+#ifdef __NR_exit_group
+    allow_syscall(filter, __NR_exit_group);
+#endif
+
+    filter.push_back(bpf_stmt(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM));
+
+    sock_fprog prog{};
+    prog.len = (unsigned short)filter.size();
+    prog.filter = filter.data();
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return false;
+    return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) == 0;
+#else
+    return false;
+#endif
+}
+
+void apply_seccomp_if_enabled(const std::string& exe) {
+    const char* raw = std::getenv("CJ_SECCOMP");
+    std::string mode = raw && *raw ? raw : "auto";
+    if (mode == "0" || mode == "off" || mode == "false") return;
+
+    bool native = is_elf_file(exe);
+    if (mode == "auto" && !native) {
+        std::fprintf(stderr, "[judge-child] seccomp skipped for interpreter wrapper: %s\n",
+                     exe.c_str());
+        return;
+    }
+    if (!install_seccomp_filter()) {
+        std::fprintf(stderr, "[judge-child] seccomp install failed: %s\n",
+                     std::strerror(errno));
+        if (mode == "1" || mode == "on" || mode == "strict") {
+            std::_Exit(127);
+        }
+        return;
+    }
+    std::fprintf(stderr, "[judge-child] seccomp enabled for %s\n", exe.c_str());
+}
+#endif
+
+void apply_child_hardening(const std::string& exe) {
+#ifdef __linux__
+    prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+    const char* no_net = std::getenv("CJ_NO_NET");
+    if (no_net == nullptr || std::strcmp(no_net, "0") != 0) {
+        if (unshare(CLONE_NEWNET) != 0 && errno != EPERM && errno != EINVAL) {
+            std::fprintf(stderr, "[judge-child] unshare(CLONE_NEWNET) failed: %s\n",
+                         std::strerror(errno));
+        }
+    }
+    apply_seccomp_if_enabled(exe);
+#endif
 }
 
 // 关闭除给定列表外的所有 fd（保留 0/1/2 + 给定）
@@ -146,6 +477,7 @@ pid_t fork_player(const std::string& exe, int stdin_fd, int stdout_fd,
         // stderr 继承到 judge.stderr，便于调试
         close_other_fds({});
         set_rlimits(tl, ml);
+        apply_child_hardening(exe);
         // 新建进程组以便整体 kill
         setpgid(0, 0);
         execl(exe.c_str(), exe.c_str(), (char*)nullptr);
@@ -171,6 +503,7 @@ pid_t fork_manager(const std::string& exe, const std::string& input_path,
         dup2_or_die(b_write, 6);
         close_other_fds({3, 4, 5, 6});
         set_rlimits(tl, ml);
+        apply_child_hardening(exe);
         setpgid(0, 0);
         execl(exe.c_str(), exe.c_str(), input_path.c_str(), (char*)nullptr);
         std::fprintf(stderr, "[judge-child] exec manager %s failed: %s\n",

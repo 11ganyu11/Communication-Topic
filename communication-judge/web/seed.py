@@ -15,6 +15,15 @@ from models import open_db
 # 旧演示题太弱，保留文件但从网页题库中移除。
 LEGACY_PROBLEM_DIRS = {"relay-bit", "compare-two", "min-of-two", "sum-small"}
 
+PROBLEM_TAGS = {
+    "guess-number": ("二进制", "基础通信"),
+    "one-diff-position": ("函数式", "哈希"),
+    "private-index": ("信息传递", "位运算"),
+    "hamming-distance": ("位运算", "计数"),
+    "set-intersection": ("集合", "计数"),
+    "threshold-sum": ("二进制", "比较"),
+}
+
 
 # (problem_dir, title, statement, time_limit, memory_limit)
 # 题面统一五个 ## 标题；进程题共用提交与通信说明
@@ -246,16 +255,24 @@ def main() -> None:
             if row:
                 conn.execute(
                     "UPDATE problems SET title = ?, statement = ?, protocol_doc = ?, "
-                    "time_limit = ?, memory_limit = ? WHERE problem_dir = ?",
-                    (title, statement, "", tl, ml, problem_dir),
+                    "time_limit = ?, memory_limit = ?, tags = ?, visibility = 'published' "
+                    "WHERE problem_dir = ?",
+                    (
+                        title, statement, "", tl, ml,
+                        ", ".join(PROBLEM_TAGS.get(problem_dir, ())),
+                        problem_dir,
+                    ),
                 )
                 print(f"[更新] {title} (id={row['id']})")
                 updated += 1
                 continue
             cur = conn.execute(
                 "INSERT INTO problems (title, statement, protocol_doc, problem_dir, "
-                "time_limit, memory_limit) VALUES (?, ?, ?, ?, ?, ?)",
-                (title, statement, "", problem_dir, tl, ml),
+                "time_limit, memory_limit, tags, visibility) VALUES (?, ?, ?, ?, ?, ?, ?, 'published')",
+                (
+                    title, statement, "", problem_dir, tl, ml,
+                    ", ".join(PROBLEM_TAGS.get(problem_dir, ())),
+                ),
             )
             print(f"[新增] {title} (id={cur.lastrowid})")
             added += 1

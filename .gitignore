@@ -1,0 +1,17 @@
+# Build outputs
+communication-judge/bin/
+communication-judge/tmp/
+
+# Runtime data
+communication-judge/web/instance/
+communication-judge/web/uploads/
+communication-judge/web/.venv/
+communication-judge/web/venv/
+communication-judge/web/*.log
+
+# Local scratch files
+communication-judge/;
+
+# Python cache
+__pycache__/
+*.pyc

@@ -9,7 +9,7 @@ JUDGE    := $(BIN_DIR)/judge
 
 all: $(JUDGE)
 
-$(JUDGE): judge.cpp protocol.hpp
+$(JUDGE): judge.cpp protocol.hpp checkerlib.hpp
 	@mkdir -p $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ judge.cpp
 

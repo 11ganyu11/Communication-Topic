@@ -2,27 +2,32 @@
 {% from "_macros.html" import status_badge_compact as status_badge %}
 {% block title %}提交记录{% endblock %}
 
+{% block head_extra %}
+{% if has_in_progress %}
+<script>document.documentElement.dataset.submissionListPoll = "1";</script>
+{% endif %}
+{% endblock %}
+
 {% block content %}
 <div class="page-header">
     <div>
         <h2 class="page-title">提交记录</h2>
-        <div class="page-subtitle">
-            共 {{ total_count }} 条记录{% if total_pages > 1 %}，第 {{ page }} / {{ total_pages }} 页{% endif %}
-        </div>
+        <div class="page-subtitle">共 {{ total_count }} 条记录</div>
     </div>
 </div>
 
-<form method="get" class="app-card app-card-body mb-3">
-    <div class="filter-bar">
-        <div>
+<form method="get" class="app-card app-card-body mb-3 submission-filter-form">
+    <div class="filter-bar filter-bar--submissions">
+        <div class="filter-field filter-field--nickname">
             <label class="form-label small text-muted mb-1">昵称</label>
             <input class="form-control" name="nickname" value="{{ filter_nick or '' }}"
-                   placeholder="支持模糊匹配">
+                   placeholder="支持模糊匹配" autocomplete="off">
         </div>
-        <div>
+        <div class="filter-field filter-field--problem">
             <label class="form-label small text-muted mb-1">题目</label>
             <input class="form-control" name="problem" value="{{ filter_problem or '' }}"
-                   placeholder="输入题目编号、标题或目录名">
+                   placeholder="编号、标题或目录名" autocomplete="off"
+                   aria-label="搜索题目">
         </div>
         <div class="filter-field filter-field--status">
             <label class="form-label small text-muted mb-1">状态</label>
@@ -35,37 +40,45 @@
                 {% endfor %}
             </select>
         </div>
-        <div class="d-flex gap-2 align-items-end">
+        <div class="filter-field filter-field--language">
+            <label class="form-label small text-muted mb-1">语言</label>
+            <select class="form-select" name="language">
+                <option value="">全部语言</option>
+                {% for lang in language_options %}
+                <option value="{{ lang }}" {% if filter_language == lang %}selected{% endif %}>
+                    {{ lang }}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field filter-field--actions d-flex gap-2 align-items-end">
             <button type="submit" class="btn btn-outline-primary">筛选</button>
             <a class="btn btn-link" href="{{ url_for('submissions.submission_list') }}">重置</a>
         </div>
     </div>
+    <input type="hidden" name="per_page" value="{{ per_page }}">
 </form>
+
+{% if is_admin %}
+<div class="mb-3 d-flex flex-wrap gap-2 align-items-center">
+    <span class="text-muted small">管理员快捷筛选：</span>
+    {% for st in ('PENDING', 'JUDGING', 'ENV') %}
+    <a class="btn btn-sm {% if filter_status == st %}btn-primary{% else %}btn-outline-secondary{% endif %}"
+       href="{{ url_for('submissions.submission_list', status=st, per_page=per_page) }}">
+        {{ st }} · {{ st | status_label }}
+    </a>
+    {% endfor %}
+</div>
+{% endif %}
 
 {% if submissions %}
 <div class="app-card overflow-hidden">
     {% with rows=submissions, show_problem=true %}
     {% include "partials/submission_table.html" %}
     {% endwith %}
-    {% if total_pages > 1 %}
-    <div class="pagination-bar">
-        <nav class="pagination-bar__nav" aria-label="提交记录分页">
-            <ul class="pagination pagination-sm mb-0 justify-content-center">
-                <li class="page-item {% if page <= 1 %}disabled{% endif %}">
-                    {% if page > 1 %}
-                    <a class="page-link" href="{{ page_url('submissions.submission_list', page=page - 1, params=list_query) }}">上一页</a>
-                    {% else %}<span class="page-link">上一页</span>{% endif %}
-                </li>
-                <li class="page-item active"><span class="page-link">{{ page }} / {{ total_pages }}</span></li>
-                <li class="page-item {% if page >= total_pages %}disabled{% endif %}">
-                    {% if page < total_pages %}
-                    <a class="page-link" href="{{ page_url('submissions.submission_list', page=page + 1, params=list_query) }}">下一页</a>
-                    {% else %}<span class="page-link">下一页</span>{% endif %}
-                </li>
-            </ul>
-        </nav>
-    </div>
-    {% endif %}
+    {% with endpoint='submissions.submission_list', aria_label='提交记录分页' %}
+    {% include "partials/pagination_bar.html" %}
+    {% endwith %}
 </div>
 {% else %}
 <div class="app-card empty-state">

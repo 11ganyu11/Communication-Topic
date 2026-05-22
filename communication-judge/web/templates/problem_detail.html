@@ -6,7 +6,7 @@
 <nav aria-label="breadcrumb">
     <ol class="breadcrumb">
         <li class="breadcrumb-item">
-            <a href="{{ url_for('problems.problem_list') }}">题目</a>
+            <a href="{{ url_for('problems.problem_list') }}">通信题</a>
         </li>
         <li class="breadcrumb-item active">{{ problem.title }}</li>
     </ol>
@@ -17,11 +17,15 @@
         <h2 class="page-title">{{ problem.title }}</h2>
         <div class="page-subtitle d-flex flex-wrap gap-2">
             <span class="meta-pill">#{{ problem.display_no }}</span>
-            <span class="meta-pill ac-stat-pill">
-                通过 <span class="ac-stat__ac">{{ problem.ac_users }}</span>
-                <span class="ac-stat__sep">/</span>
-                <span class="ac-stat__total">{{ problem.submit_users }}</span>
-            </span>
+            {% if problem.visibility != 'published' %}
+            <span class="meta-pill">{{ visibility_labels[problem.visibility] }}</span>
+            {% endif %}
+            {% if problem.difficulty %}
+            <span class="difficulty-pill difficulty-pill--{{ problem.difficulty }}">{{ problem.difficulty }}</span>
+            {% endif %}
+            {% for tag in problem.tags %}
+            <a class="tag-chip" href="{{ url_for('problems.problem_list', tag=tag) }}">{{ tag }}</a>
+            {% endfor %}
             <span class="meta-pill">时限 {{ "%.1f"|format(problem.time_limit) }}s</span>
             <span class="meta-pill muted-pill">内存&nbsp;{{ problem.memory_limit }}MB</span>
         </div>
@@ -29,16 +33,20 @@
     <div class="page-actions page-actions--split">
         <div class="page-actions__group">
             <a class="btn btn-success"
-               href="{{ url_for('submissions.submit', pid=problem.id) }}">
-                提交
-            </a>
-        </div>
-        {% if is_admin %}
-        <div class="page-actions__group">
+               href="{{ url_for('submissions.submit', pid=problem.id) }}">提交</a>
+            {% if is_admin %}
             <a class="btn btn-outline-secondary"
                href="{{ url_for('problems.problem_edit', pid=problem.id) }}">编辑题目</a>
             <a class="btn btn-outline-secondary"
-               href="{{ url_for('problems.problem_testcases', pid=problem.id) }}">管理测试点</a>
+               href="{{ url_for('problems.problem_testcases', pid=problem.id) }}">测试点</a>
+            {% endif %}
+        </div>
+        {% if is_admin %}
+        <div class="page-actions__group">
+            <button type="button" class="btn btn-outline-warning"
+                    data-bs-toggle="modal" data-bs-target="#rejudgeProblemModal">
+                批量重测
+            </button>
             <button type="button" class="btn btn-outline-danger"
                     data-bs-toggle="modal" data-bs-target="#deleteProblemModal">
                 删除题目
@@ -47,6 +55,93 @@
         {% endif %}
     </div>
 </div>
+
+<div class="problem-stats-grid mb-4">
+    <div class="app-card app-card-body problem-stat-card">
+        <div class="text-muted small">提交昵称</div>
+        <div class="problem-stat-card__value">{{ problem.submit_users }}</div>
+    </div>
+    <div class="app-card app-card-body problem-stat-card">
+        <div class="text-muted small">通过昵称</div>
+        <div class="problem-stat-card__value">{{ problem.ac_users }}</div>
+    </div>
+    <div class="app-card app-card-body problem-stat-card">
+        <div class="text-muted small">通过率</div>
+        <div class="problem-stat-card__value">
+            {% if problem.pass_rate is not none %}{{ "%.0f"|format(problem.pass_rate) }}%{% else %}—{% endif %}
+        </div>
+    </div>
+    <div class="app-card app-card-body problem-stat-card">
+        <div class="text-muted small">协议模式</div>
+        <div class="problem-stat-card__value problem-stat-card__value--text">
+            {{ problem.protocol_mode or '未设置' }}
+        </div>
+    </div>
+</div>
+
+{% if is_admin and (rejudge_progress.active or rejudge_progress.get('failed', 0)) %}
+<div class="app-card app-card-body mb-4 rejudge-progress-card">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <div class="fw-semibold">本题重测进度</div>
+            <div class="text-muted small">来自持久化评测队列的实时状态</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <span class="meta-pill">等待 {{ rejudge_progress.get('queued', 0) }}</span>
+            <span class="meta-pill">运行 {{ rejudge_progress.get('running', 0) }}</span>
+            <span class="meta-pill {% if rejudge_progress.get('failed', 0) %}text-danger{% endif %}">
+                失败 {{ rejudge_progress.get('failed', 0) }}
+            </span>
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('submissions.admin_judge_queue') }}">
+                查看队列
+            </a>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if problem.protocol_doc or problem.role_description or problem.communication_format or problem.message_format or problem.legacy_protocol %}
+<div class="app-card mb-4">
+    <div class="app-card-header">交互协议与通信格式</div>
+    <div class="app-card-body protocol-doc-grid">
+        {% if problem.protocol_doc %}
+        <section>
+            <h6>交互协议</h6>
+            <div class="markdown-body">{{ problem.protocol_doc | md }}</div>
+        </section>
+        {% endif %}
+        {% if problem.role_description %}
+        <section>
+            <h6>角色与进程模型</h6>
+            <pre class="protocol-pre">{{ problem.role_description }}</pre>
+        </section>
+        {% endif %}
+        {% if problem.communication_format %}
+        <section>
+            <h6>通信格式定义</h6>
+            <pre class="protocol-pre">{{ problem.communication_format }}</pre>
+        </section>
+        {% endif %}
+        {% if problem.message_format %}
+        <section>
+            <h6>消息格式 / 约束</h6>
+            <pre class="protocol-pre">{{ problem.message_format }}</pre>
+        </section>
+        {% endif %}
+        {% if problem.legacy_protocol %}
+        <section class="protocol-doc-grid__full">
+            <h6>problem.json 协议字段</h6>
+            <dl class="protocol-kv mb-0">
+                {% for key, value in problem.legacy_protocol.items() %}
+                <dt>{{ key }}</dt>
+                <dd>{{ value }}</dd>
+                {% endfor %}
+            </dl>
+        </section>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
 
 <div class="app-card mb-4">
     <div class="app-card-header">题面</div>
@@ -92,6 +187,21 @@
 </div>
 {% endif %}
 
+{% if verdict_counts %}
+<div class="app-card mb-4">
+    <div class="app-card-header">结果分布</div>
+    <div class="app-card-body">
+        <div class="verdict-distribution">
+            {% for item in verdict_counts %}
+            <span class="verdict-distribution__item verdict-{{ item.status | lower }}" title="{{ item.status | status_label }}">
+                {{ item.status }} <strong>{{ item.count }}</strong>
+            </span>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <div class="app-card mb-4 overflow-hidden">
     <div class="app-card-header d-flex justify-content-between align-items-center">
         <span>本题提交</span>
@@ -99,15 +209,67 @@
            href="{{ url_for('submissions.submission_list', problem_id=problem.id) }}">全部记录</a>
     </div>
     {% if recent_submissions %}
-    {% with rows=recent_submissions, show_problem=false, show_rejudge=true %}
+    {% with rows=recent_submissions, show_problem=false, show_rejudge=is_admin %}
     {% include "partials/submission_table.html" %}
     {% endwith %}
     {% else %}
-    <div class="app-card-body text-muted small">暂无提交，来做第一个挑战者吧。</div>
+    <div class="app-card-body text-muted small">暂无提交。</div>
     {% endif %}
 </div>
 
 {% if is_admin %}
+<div class="modal fade" id="rejudgeProblemModal" tabindex="-1"
+     aria-labelledby="rejudgeProblemModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="rejudgeProblemModalLabel">批量重测</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"
+                        aria-label="关闭"></button>
+            </div>
+            <form method="post" action="{{ url_for('problems.problem_rejudge', pid=problem.id) }}"
+                  data-judging-form data-judging-text="正在加入重测队列"
+                  onsubmit="return confirm('将符合条件的提交重新加入评测队列。继续？');">
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">重测范围</label>
+                        <select class="form-select" name="scope">
+                            <option value="all">全部提交</option>
+                            <option value="non_ac">只重测非 AC</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">语言</label>
+                        <select class="form-select" name="language">
+                            <option value="">全部语言</option>
+                            {% for lang in rejudge_languages %}
+                            <option value="{{ lang }}">{{ lang }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label">提交时间从</label>
+                            <input class="form-control" type="datetime-local" name="created_from">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">提交时间到</label>
+                            <input class="form-control" type="datetime-local" name="created_to">
+                        </div>
+                    </div>
+                    <div class="form-text mt-2">
+                        留空表示不限制时间。重测会复用已保存的源码，并写入持久化队列。
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                    <button type="submit" class="btn btn-warning" data-judging-button>加入重测队列</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 <div class="modal fade" id="deleteProblemModal" tabindex="-1"
      aria-labelledby="deleteProblemModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
@@ -124,12 +286,8 @@
                         你即将删除题目 <strong>「{{ problem.title }}」</strong>（#{{ problem.display_no }}）。
                     </p>
                     <p class="text-danger mb-3">
-                        此操作<strong>不可恢复</strong>，将同时删除：
+                        此操作<strong>不可恢复</strong>，将同时删除题目目录、测试点、提交记录与上传源码。
                     </p>
-                    <ul class="text-muted small mb-3">
-                        <li>题面、样例与题目目录（checker、测试点等）</li>
-                        <li>本题全部提交记录与上传的源码文件</li>
-                    </ul>
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" id="deleteConfirmCheck"
                                onchange="document.getElementById('deleteConfirmBtn').disabled = !this.checked">

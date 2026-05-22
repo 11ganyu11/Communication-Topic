@@ -2,8 +2,16 @@
 {% from "_macros.html" import status_badge_compact as status_badge %}
 {% block title %}提交 #{{ sub.id }} - {{ sub.problem_title }}{% endblock %}
 {% block head_extra %}
+{% if can_view_source %}
+<link rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/highlight.js@11.9.0/styles/github.min.css">
+{% endif %}
 {% if sub.status in ('PENDING', 'JUDGING') %}
-<meta http-equiv="refresh" content="2">
+<script>
+document.documentElement.dataset.submissionPoll = "{{ sub.id }}";
+document.documentElement.dataset.submissionStatusUrl =
+    "{{ url_for('submissions.submission_status', sid=sub.id) }}";
+</script>
 {% endif %}
 {% endblock %}
 
@@ -33,10 +41,22 @@
             {% if result_message %}
             <p class="result-hint mb-0 mt-2">{{ result_message }}</p>
             {% endif %}
+            {% if failure_summary %}
+            <div class="failure-summary mt-3">
+                <div class="failure-summary__label">失败摘要</div>
+                <div>{{ failure_summary }}</div>
+            </div>
+            {% endif %}
             {% if sub.status in ('PENDING', 'JUDGING') %}
-            <div class="judging-inline-hint mt-3">
+            <div class="judging-inline-hint mt-3" data-submission-poll-hint>
                 <span class="judging-button-spinner" aria-hidden="true"></span>
-                正在评测，页面会自动刷新。
+                <span data-poll-message>正在评测，状态将自动更新…</span>
+            </div>
+            {% endif %}
+            {% if compile_excerpt %}
+            <div class="compile-excerpt mt-3">
+                <div class="compile-excerpt__title">编译信息摘要</div>
+                <pre class="mb-0">{{ compile_excerpt }}</pre>
             </div>
             {% endif %}
         </div>
@@ -48,6 +68,14 @@
                   data-judging-form data-judging-text="正在重新评测"
                   onsubmit="return confirm('将使用当前保存的源码重新评测，可能需要数秒。确定重测吗？');">
                 <button type="submit" class="btn btn-warning" data-judging-button>重新评测</button>
+            </form>
+            {% endif %}
+            {% if is_admin %}
+            <form method="post"
+                  action="{{ url_for('admin.submission_delete', sid=sub.id) }}"
+                  class="mb-0"
+                  onsubmit="return confirm('永久删除提交 #{{ sub.id }} 及源码文件？');">
+                <button type="submit" class="btn btn-outline-danger">删除提交</button>
             </form>
             {% endif %}
             <a class="btn btn-success"
@@ -68,6 +96,7 @@
                 <th>输入文件</th>
                 <th>结果</th>
                 <th>得分</th>
+                <th>说明</th>
                 <th>用时</th>
                 <th>内存</th>
             </tr>
@@ -82,7 +111,10 @@
                     <span class="verdict verdict-{{ tc.status | lower }}">{{ tc.status }}</span>
                     {% else %}—{% endif %}
                 </td>
-                <td>{{ "%.0f"|format(tc.score) }}</td>
+                <td>{{ "%.0f"|format(tc.score) }} / {{ "%.0f"|format(tc.full_score) }}</td>
+                <td class="text-muted small testcase-message">
+                    {{ tc.message if tc.message else '—' }}
+                </td>
                 <td class="text-muted small">
                     {% if tc.time_sec is defined and tc.time_sec is not none %}{{ tc.time_sec | fmt_time_used }}{% else %}—{% endif %}
                 </td>
@@ -93,6 +125,58 @@
             {% endfor %}
         </tbody>
     </table>
+</div>
+{% endif %}
+
+{% if communication_trace.total %}
+<div class="app-card mb-4 overflow-hidden">
+    <div class="app-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span>通信过程</span>
+        <span class="text-muted small">
+            共 {{ communication_trace.total }} 条消息{% if communication_trace.omitted %}，显示前 {{ communication_trace.limit }} 条{% endif %}
+        </span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-clean mb-0 communication-trace-table">
+            <thead class="table-light">
+                <tr>
+                    <th>#</th>
+                    <th>测试点</th>
+                    <th>方向</th>
+                    <th>类型</th>
+                    <th>字节</th>
+                    <th>内容</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ev in communication_trace.events %}
+                <tr>
+                    <td class="text-muted">{{ ev.seq }}</td>
+                    <td class="text-muted small">
+                        {% if ev.test_index %}#{{ ev.test_index }}{% else %}—{% endif %}
+                    </td>
+                    <td>
+                        <span class="trace-endpoint trace-endpoint--{{ ev.from_class }}">{{ ev.from }}</span>
+                        <span class="trace-arrow">→</span>
+                        <span class="trace-endpoint trace-endpoint--{{ ev.to_class }}">{{ ev.to }}</span>
+                    </td>
+                    <td>
+                        <span class="meta-pill">{{ '二进制' if ev.kind == 'binary' else '行文本' }}</span>
+                    </td>
+                    <td class="text-muted small">{{ ev.bytes }}</td>
+                    <td>
+                        <code class="trace-payload">{{ ev.payload if ev.payload else '∅' }}</code>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if communication_trace.omitted %}
+    <div class="app-card-body border-top text-muted small">
+        还有 {{ communication_trace.omitted }} 条消息未在页面展开，可在下方“评测器日志”中查看完整 trace。
+    </div>
+    {% endif %}
 </div>
 {% endif %}
 
@@ -128,9 +212,24 @@
                 <div class="text-muted small">内存</div>
                 <div>{{ sub_disp.disp_memory }}</div>
             </div>
-            {% if is_admin and sub.detail %}
+            {% if judge_diag %}
             <div class="col-12">
-                <div class="text-muted small mb-1">评测详情（管理员）</div>
+                <div class="text-muted small mb-1">评测诊断</div>
+                <dl class="row small mb-0">
+                    <dt class="col-sm-2">Worker</dt>
+                    <dd class="col-sm-10">{{ judge_diag.worker or '—' }}</dd>
+                    <dt class="col-sm-2">Sandbox</dt>
+                    <dd class="col-sm-10">{{ judge_diag.sandbox or '—' }}</dd>
+                    <dt class="col-sm-2">开始时间</dt>
+                    <dd class="col-sm-10">{{ judge_diag.started_at | fmt_time }}</dd>
+                    <dt class="col-sm-2">错误</dt>
+                    <dd class="col-sm-10 text-danger">{{ judge_diag.error or '—' }}</dd>
+                </dl>
+            </div>
+            {% endif %}
+            {% if sub.detail %}
+            <div class="col-12">
+                <div class="text-muted small mb-1">评测详情</div>
                 <pre class="detail-pre mb-0">{{ sub.detail }}</pre>
             </div>
             {% endif %}
@@ -138,6 +237,7 @@
     </div>
 </div>
 
+{% if can_view_source %}
 <ul class="nav nav-tabs" role="tablist">
     <li class="nav-item">
         <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-code">
@@ -153,21 +253,63 @@
     <li class="nav-item">
         <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-raw">评测器日志</button>
     </li>
+    {% elif safe_log_excerpt %}
+    <li class="nav-item">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-safe-log">评测摘要</button>
+    </li>
     {% endif %}
 </ul>
 <div class="tab-content app-card border-top-0 p-3">
     <div class="tab-pane fade show active" id="tab-code">
-        <pre class="mb-0 code-panel"><code>{{ alice_code }}</code></pre>
+        <div class="d-flex justify-content-end mb-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary"
+                    data-copy-target="#tab-code-pre">复制代码</button>
+        </div>
+        <pre class="mb-0 code-panel" id="tab-code-pre"><code class="language-{{ source_language_class }}">{{ alice_code }}</code></pre>
     </div>
     {% if not same_source %}
     <div class="tab-pane fade" id="tab-bob">
-        <pre class="mb-0 code-panel"><code>{{ bob_code }}</code></pre>
+        <div class="d-flex justify-content-end mb-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary"
+                    data-copy-target="#tab-bob pre">复制代码</button>
+        </div>
+        <pre class="mb-0 code-panel"><code class="language-{{ source_language_class }}">{{ bob_code }}</code></pre>
     </div>
     {% endif %}
     {% if show_raw_log %}
     <div class="tab-pane fade" id="tab-raw">
         <pre class="mb-0 log-panel">{{ sub.raw_output or '(空)' }}</pre>
     </div>
+    {% elif safe_log_excerpt %}
+    <div class="tab-pane fade" id="tab-safe-log">
+        <pre class="mb-0 log-panel">{{ safe_log_excerpt }}</pre>
+    </div>
     {% endif %}
 </div>
+{% else %}
+<div class="app-card app-card-body submission-source-hidden">
+    <p class="mb-0 text-muted">
+        根据平台规则，仅提交者本人与管理员可查看源码；你仍可查看上方的评测结果与测试点信息。
+    </p>
+</div>
+{% if safe_log_excerpt and not show_raw_log %}
+<div class="app-card mt-3">
+    <div class="app-card-header">评测摘要</div>
+    <div class="app-card-body">
+        <pre class="mb-0 log-panel">{{ safe_log_excerpt }}</pre>
+    </div>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if can_view_source %}
+<script src="https://cdn.jsdelivr.net/npm/highlight.js@11.9.0/lib/common.min.js"></script>
+<script>
+if (window.hljs) {
+    window.hljs.highlightAll();
+}
+</script>
+{% endif %}
 {% endblock %}

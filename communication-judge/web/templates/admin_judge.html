@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge_compact as status_badge %}
+{% block title %}评测队列{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+            <a href="{{ url_for('admin.dashboard') }}">评测运维</a>
+        </li>
+        <li class="breadcrumb-item active">评测队列</li>
+    </ol>
+</nav>
+
+{% include "partials/admin_nav.html" %}
+
+<div class="page-header">
+    <div>
+        <h2 class="page-title">评测队列</h2>
+        <p class="page-subtitle mb-0">队列已持久化到 SQLite，服务重启后会自动恢复等待中和超时卡住的任务。</p>
+    </div>
+    <form method="post" action="{{ url_for('submissions.admin_judge_recover') }}"
+          onsubmit="return confirm('将长时间卡在 JUDGING/running 的任务恢复为 PENDING，并把所有 PENDING 同步到持久化队列。继续？');">
+        <button type="submit" class="btn btn-warning">恢复卡住任务</button>
+    </form>
+</div>
+
+<div class="stats-grid mb-4">
+    <div class="stat-card">
+        <div class="stat-card__value">{{ workers }}</div>
+        <div class="stat-card__label">Worker 数</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ job_counts.get('queued', 0) }}</div>
+        <div class="stat-card__label">持久队列等待</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ job_counts.get('running', 0) }}</div>
+        <div class="stat-card__label">持久队列运行</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ job_counts.get('failed', 0) }}</div>
+        <div class="stat-card__label">队列失败</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ counts.get('PENDING', 0) }}</div>
+        <div class="stat-card__label">提交等待</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ counts.get('JUDGING', 0) }}</div>
+        <div class="stat-card__label">提交评测中</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ counts.get('ENV', 0) }}</div>
+        <div class="stat-card__label">环境错误</div>
+    </div>
+</div>
+
+<div class="app-card mb-4 overflow-hidden">
+    <div class="app-card-header d-flex justify-content-between align-items-center">
+        <span>持久化 Job</span>
+        <span class="text-muted small">最多显示最近 80 个活跃/失败任务</span>
+    </div>
+    {% if job_rows %}
+    <div class="table-responsive">
+        <table class="table table-hover table-clean mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>Job</th>
+                    <th>提交</th>
+                    <th>题目</th>
+                    <th>状态</th>
+                    <th>尝试</th>
+                    <th>Worker</th>
+                    <th>下次运行</th>
+                    <th>错误</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for j in job_rows %}
+                <tr>
+                    <td class="text-muted">#{{ j.job_id }}</td>
+                    <td>
+                        <a class="fw-semibold" href="{{ url_for('submissions.submission_detail', sid=j.submission_id) }}">
+                            #{{ j.submission_id }}
+                        </a>
+                        <div class="text-muted small">{{ j.nickname }}</div>
+                    </td>
+                    <td>{{ j.problem_title }}</td>
+                    <td>
+                        <span class="badge text-bg-{% if j.job_status == 'running' %}info{% elif j.job_status == 'queued' %}primary{% else %}danger{% endif %}">
+                            {{ j.job_status }}
+                        </span>
+                        <div class="mt-1">{{ status_badge(j.submission_status) }}</div>
+                    </td>
+                    <td>{{ j.attempts }} / {{ j.max_attempts }}</td>
+                    <td class="text-muted small">{{ j.locked_by or '—' }}</td>
+                    <td class="text-muted small">{{ j.run_after | fmt_time }}</td>
+                    <td class="small text-danger" style="max-width: 260px;">
+                        {{ (j.last_error or '')[:120] }}{% if j.last_error and j.last_error|length > 120 %}…{% endif %}
+                    </td>
+                    <td>
+                        <form method="post"
+                              action="{{ url_for('submissions.admin_judge_requeue', sid=j.submission_id) }}"
+                              class="d-inline mb-0"
+                              onsubmit="return confirm('重新入队提交 #{{ j.submission_id }}？');">
+                            <button type="submit" class="btn btn-sm btn-outline-primary">入队</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="app-card-body text-muted small">当前没有活跃或失败的持久化 Job。</div>
+    {% endif %}
+</div>
+
+<div class="app-card overflow-hidden">
+    <div class="app-card-header">需关注的提交</div>
+    {% if rows %}
+    <div class="table-responsive">
+        <table class="table table-hover table-clean mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>ID</th>
+                    <th>题目</th>
+                    <th>提交者</th>
+                    <th>状态</th>
+                    <th>Worker</th>
+                    <th>Sandbox</th>
+                    <th>详情 / 错误</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in rows %}
+                <tr>
+                    <td>
+                        <a class="fw-semibold" href="{{ url_for('submissions.submission_detail', sid=r.id) }}">
+                            #{{ r.id }}
+                        </a>
+                    </td>
+                    <td>{{ r.problem_title }}</td>
+                    <td>{{ r.nickname }}</td>
+                    <td>{{ status_badge(r.status) }}</td>
+                    <td class="text-muted small">{{ r.judge_worker or '—' }}</td>
+                    <td class="text-muted small">{{ r.judge_sandbox or '—' }}</td>
+                    <td class="small text-muted" style="max-width: 320px;">
+                        {% if r.judge_error %}
+                        <span class="text-danger">{{ r.judge_error }}</span><br>
+                        {% endif %}
+                        {{ (r.detail or '')[:140] }}{% if r.detail and r.detail|length > 140 %}…{% endif %}
+                    </td>
+                    <td>
+                        <form method="post"
+                              action="{{ url_for('submissions.admin_judge_requeue', sid=r.id) }}"
+                              class="d-inline mb-0"
+                              onsubmit="return confirm('重新入队提交 #{{ r.id }}？');">
+                            <button type="submit" class="btn btn-sm btn-outline-primary">入队</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="app-card-body text-muted small">当前没有等待中、评测中或环境错误的提交。</div>
+    {% endif %}
+</div>
+{% endblock %}

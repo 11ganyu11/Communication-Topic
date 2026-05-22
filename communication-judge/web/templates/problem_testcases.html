@@ -28,15 +28,32 @@
 </div>
 
 <div class="app-card app-card-body mb-4">
-    <form method="post" enctype="multipart/form-data" class="row g-2 align-items-end">
-        <input type="hidden" name="action" value="append">
+    <form method="post" enctype="multipart/form-data" class="row g-2 align-items-end mb-3">
         <div class="col-md-8">
-            <label class="form-label">追加测试点压缩包</label>
+            <label class="form-label">测试点压缩包</label>
             <input type="file" name="testdata_zip" class="form-control" accept=".zip">
-            <div class="form-text">只支持 <code>.zip</code>，包内每个文本文件会按文件名排序追加。</div>
+            <div class="form-text">只支持 <code>.zip</code>，包内每个文本文件会按文件名排序导入。</div>
         </div>
-        <div class="col-md-4">
-            <button type="submit" class="btn btn-primary">追加测试点</button>
+        <div class="col-md-4 d-flex gap-2">
+            <button type="submit" name="action" value="append" class="btn btn-primary">追加</button>
+            <button type="submit" name="action" value="replace" class="btn btn-outline-danger"
+                    onclick="return confirm('用压缩包替换全部现有测试点？');">替换全部</button>
+        </div>
+    </form>
+    <form method="post" class="row g-2">
+        <input type="hidden" name="action" value="add_text">
+        <div class="col-lg-8">
+            <label class="form-label">手动新增测试点</label>
+            <textarea name="testcase_text" class="form-control font-monospace" rows="4"
+                      placeholder="输入单个测试点内容"></textarea>
+        </div>
+        <div class="col-lg-2">
+            <label class="form-label">分值</label>
+            <input type="number" step="0.0001" min="0" name="testcase_score"
+                   class="form-control" placeholder="0">
+        </div>
+        <div class="col-lg-2 d-flex align-items-end">
+            <button type="submit" class="btn btn-outline-primary w-100">新增</button>
         </div>
     </form>
 </div>
@@ -44,12 +61,19 @@
 <form id="delete-selected-form" method="post" class="mb-0">
     <input type="hidden" name="action" value="delete_selected">
 </form>
+<form id="score-form" method="post" class="mb-0">
+    <input type="hidden" name="action" value="save_scores">
+</form>
 
 {% if testcase_items %}
 <div class="app-card overflow-hidden">
     <div class="app-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <span>测试点列表</span>
+        <span>测试点列表 · 分值合计 {{ "%.4g"|format(score_total) }}</span>
         <div class="d-flex gap-2">
+            <button type="submit" form="score-form"
+                    class="btn btn-sm btn-outline-primary">
+                保存分值
+            </button>
             <button type="submit" form="delete-selected-form"
                     class="btn btn-sm btn-outline-danger"
                     onclick="return confirm('删除选中的测试点？');">
@@ -69,6 +93,7 @@
                     <th style="width:60px">选择</th>
                     <th style="width:80px">编号</th>
                     <th style="width:120px">文件</th>
+                    <th style="width:120px">分值</th>
                     <th>预览</th>
                     <th style="width:110px">操作</th>
                 </tr>
@@ -83,6 +108,11 @@
                     </td>
                     <td>#{{ tc.index }}</td>
                     <td class="text-muted small">{{ tc.filename }}</td>
+                    <td>
+                        <input class="form-control form-control-sm testcase-score-input"
+                               form="score-form" type="number" step="0.0001" min="0"
+                               name="score_{{ tc.index }}" value="{{ '%.4g'|format(tc.score) }}">
+                    </td>
                     <td><pre class="mb-0 testcase-preview">{{ tc.preview }}</pre></td>
                     <td>
                         <form method="post" class="mb-0 d-inline"

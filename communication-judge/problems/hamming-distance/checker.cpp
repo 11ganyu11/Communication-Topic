@@ -1,75 +1,26 @@
-#include "../../manager/protocol.hpp"
-
-#include <fstream>
-#include <string>
-
-static bool is_bit_string(const std::string& s) {
-    for (char c : s) {
-        if (c != '0' && c != '1') return false;
-    }
-    return true;
-}
+#include "../../manager/checkerlib.hpp"
 
 int main(int argc, char** argv) {
-    using namespace cj;
-    if (argc < 2) verdict::ie("missing input");
+    cj::Checker ck(argc, argv);
 
-    int n = 0;
-    std::string a, b;
-    {
-        std::ifstream fin(argv[1]);
-        if (!fin || !(fin >> n >> a >> b)) verdict::ie("bad input");
-    }
-    if (n <= 0 || n > 32 || (int)a.size() != n || (int)b.size() != n ||
-        !is_bit_string(a) || !is_bit_string(b)) {
-        verdict::ie("bad bit strings");
-    }
+    auto [n, a, b] = ck.input().read<int, std::string, std::string>();
+    ck.require_input(n > 0 && n <= 32, "n out of range");
+    ck.require_input((int)a.size() == n && (int)b.size() == n, "bad string length");
+    ck.require_input(cj::is_bit_string(a) && cj::is_bit_string(b), "bad bit strings");
 
-    int expect = 0;
+    int expected = 0;
     for (int i = 0; i < n; i++) {
-        if (a[i] != b[i]) expect++;
+        if (a[i] != b[i]) expected++;
     }
 
-    limits().max_messages = n * 2 + 10;
-    limits().read_timeout_ms = 1200;
+    ck.max_messages(n * 2 + 10).timeout_ms(1200);
+    ck.alice().send(n, a);
+    ck.bob().send(n, b, n);
 
-    Player alice(3, 4, "alice");
-    Player bob(5, 6, "bob");
+    int bits = ck.relay_bits("alice", "bob", n);
+    long long got = ck.bob().expect_int_after("DIST");
+    ck.require_eq(got, expected, "wrong DIST");
 
-    alice.send_line(std::to_string(n) + " " + a);
-    bob.send_line(std::to_string(n) + " " + b + " " + std::to_string(n));
-
-    int bits = 0;
-    while (true) {
-        std::string msg = alice.recv_line();
-        if (msg == "DONE") {
-            bob.send_line("DONE");
-            break;
-        }
-        if (msg.size() != 5 || msg.substr(0, 4) != "BIT " ||
-            (msg[4] != '0' && msg[4] != '1')) {
-            verdict::wa("invalid alice message: " + msg);
-        }
-        bits++;
-        if (bits > n) verdict::wa("too many bits");
-        bob.send_line(msg);
-    }
-
-    std::string ans = bob.recv_line();
-    if (ans.size() < 6 || ans.substr(0, 5) != "DIST ") {
-        verdict::wa("invalid bob answer format: " + ans);
-    }
-    int got = 0;
-    try {
-        got = std::stoi(ans.substr(5));
-    } catch (...) {
-        verdict::wa("DIST is not an integer: " + ans);
-    }
-    if (got != expect) {
-        verdict::wa("expected DIST " + std::to_string(expect) +
-                    ", got " + std::to_string(got));
-    }
-
-    verdict::ac(100.0, "distance=" + std::to_string(expect) +
-                       ", bits=" + std::to_string(bits));
+    ck.ac("distance=" + std::to_string(expected)
+          + ", bits=" + std::to_string(bits));
 }

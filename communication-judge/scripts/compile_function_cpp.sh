@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# compile_function_cpp.sh - 编译洛谷/IOI 风格的“只实现函数、不写 main”的 C++ 提交
+# compile_function_cpp.sh - 编译“只实现函数、不写 main”的 C++ 通信题提交
 #
 # 用法：
 #   compile_function_cpp.sh alice <source.cpp> <out_executable> [problem_dir] [header_name]

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}管理员登录{% endblock %}
+
+{% block content %}
+<div class="admin-login-shell">
+    <div class="admin-login-card app-card">
+        <div class="app-card-header">管理员登录</div>
+        <div class="app-card-body">
+            <form method="post" action="{{ url_for('auth.admin_login') }}">
+                <input type="hidden" name="next" value="{{ next_url }}">
+                <div class="mb-3">
+                    <label class="form-label">账号</label>
+                    <input class="form-control" name="username" value="{{ username or '' }}"
+                           autocomplete="username" autofocus required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">密码</label>
+                    <input class="form-control" name="password" type="password"
+                           autocomplete="current-password" required>
+                </div>
+                <button type="submit" class="btn btn-primary w-100">登录</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

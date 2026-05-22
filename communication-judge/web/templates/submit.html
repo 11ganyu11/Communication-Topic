@@ -26,7 +26,7 @@
 
 <div class="hint-box mb-4">
     {% if submission_model == 'cpp_functions' %}
-    <strong>本题是洛谷风格通信题：</strong>
+    <strong>本题是函数式通信题：</strong>
     只提交一份 C++ 源码，里面同时实现
     <code>int Alice(std::string S);</code> 和
     <code>int Bob(std::string T, int X);</code>。
@@ -46,7 +46,7 @@
       data-judging-form data-judging-text="正在评测">
 
     <div class="mb-3">
-        <label class="form-label">昵称 <span class="text-danger">*</span></label>
+        <label class="form-label">提交身份</label>
         <input type="text" name="nickname" class="form-control" required maxlength="32"
                value="{{ default_nickname or '' }}"
                placeholder="任意昵称，用于区分提交者（会记住上次填写）">
@@ -55,6 +55,7 @@
     <div class="mb-3">
         <label class="form-label">源码文件</label>
         <input type="file" name="communication" class="form-control"
+               data-source-file
                accept="{% if submission_model == 'cpp_functions' %}.cpp,.cc,.cxx{% else %}.cpp,.cc,.cxx,.c,.py,.java{% endif %}">
         <div class="form-text">
             {% if submission_model == 'cpp_functions' %}
@@ -81,19 +82,41 @@
                     {% endfor %}
                     {% else %}
                     {% for ext in ['cpp', 'cc', 'cxx', 'c', 'py', 'java'] %}
-                    <option value="{{ ext }}" {% if form and form.source_ext == ext %}selected{% endif %}>{{ ext }}</option>
+                    <option value="{{ ext }}" {% if (form and form.source_ext == ext) or (not form and default_source_ext == ext) %}selected{% endif %}>{{ ext }}</option>
                     {% endfor %}
                     {% endif %}
                 </select>
+                <select class="form-select form-select-sm source-template-select" data-code-template>
+                    <option value="">模板</option>
+                    <option value="cpp">C++</option>
+                    <option value="python">Python</option>
+                    <option value="java">Java</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-insert-template>插入</button>
             </div>
         </div>
         <textarea name="source_code" class="form-control font-monospace source-code-textarea"
                   rows="14" spellcheck="false"
+                  data-source-code
                   placeholder="在这里输入源码；也可以选择上方上传源码文件。">{{ (form.source_code if form else '') or '' }}</textarea>
         <div class="form-text">
             上传文件和代码输入二选一即可；如果同时填写，会优先使用上传的文件。
             Java 代码请使用 <code>public class Communication</code>。
         </div>
+        <div class="source-code-meter mt-2" data-source-meter>
+            当前未粘贴代码。
+        </div>
+        <div class="source-code-warning mt-2 d-none" data-source-warning></div>
+    </div>
+
+    <div class="submit-checklist mb-3">
+        <div class="submit-checklist__title">提交前检查</div>
+        {% if submission_model == 'cpp_functions' %}
+        <div>本题只需要提交函数实现，不要写 <code>main</code>，也不要读写标准输入输出。</div>
+        {% else %}
+        <div>同一份源码会分别以 <code>alice</code> / <code>bob</code> 身份运行，请在代码中判断当前角色。</div>
+        {% endif %}
+        <div>如果上传文件和粘贴代码同时存在，系统会优先使用上传文件。</div>
     </div>
 
     <div class="d-flex align-items-center gap-3">

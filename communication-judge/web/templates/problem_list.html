@@ -15,16 +15,57 @@
     {% endif %}
 </div>
 
-<form class="problem-search-form filter-bar" method="get" action="{{ url_for('problems.problem_list') }}">
-    <div class="problem-search-form__input-wrap">
-        <input type="search" name="q" class="form-control" value="{{ search_q }}"
-               placeholder="搜索题目标题、题面或目录关键词…" autocomplete="off"
-               aria-label="搜索题目">
+<form class="problem-search-form app-card app-card-body problem-filter-panel"
+      method="get" action="{{ url_for('problems.problem_list') }}">
+    <div class="filter-bar filter-bar--problems">
+        <div class="filter-field problem-search-form__input-wrap">
+            <label class="form-label small text-muted mb-1">关键词</label>
+            <input type="search" name="q" class="form-control" value="{{ search_q }}"
+                   placeholder="搜索标题、题面、目录或标签…" autocomplete="off"
+                   aria-label="搜索题目">
+        </div>
+        <div class="filter-field">
+            <label class="form-label small text-muted mb-1">难度</label>
+            <select class="form-select" name="difficulty">
+                {% for d in difficulty_options %}
+                <option value="{{ d }}" {% if difficulty_filter == d %}selected{% endif %}>
+                    {{ d if d else '全部难度' }}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        {% if show_visibility_filter %}
+        <div class="filter-field">
+            <label class="form-label small text-muted mb-1">发布状态</label>
+            <select class="form-select" name="visibility">
+                <option value="">全部状态</option>
+                {% for v in visibility_options %}
+                <option value="{{ v }}" {% if visibility_filter == v %}selected{% endif %}>
+                    {{ visibility_labels[v] }}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+        <div class="filter-field filter-field--tag">
+            <label class="form-label small text-muted mb-1">标签</label>
+            <input class="form-control" name="tag" value="{{ tag_filter }}"
+                   list="problem-tag-options" placeholder="输入标签">
+            {% if available_tags %}
+            <datalist id="problem-tag-options">
+                {% for tag in available_tags %}
+                <option value="{{ tag }}"></option>
+                {% endfor %}
+            </datalist>
+            {% endif %}
+        </div>
+        <div class="filter-field filter-field--actions d-flex gap-2 align-items-end">
+            <button type="submit" class="btn btn-primary">筛选</button>
+            {% if search_q or difficulty_filter or status_filter or tag_filter or visibility_filter %}
+            <a class="btn btn-link" href="{{ url_for('problems.problem_list', per_page=per_page, sort=sort_order) }}">清除</a>
+            {% endif %}
+        </div>
     </div>
-    <button type="submit" class="btn btn-primary btn-sm">搜索</button>
-    {% if search_q %}
-    <a class="btn btn-link btn-sm" href="{{ url_for('problems.problem_list', per_page=per_page, sort=sort_order) }}">清除</a>
-    {% endif %}
     <input type="hidden" name="per_page" value="{{ per_page }}">
     <input type="hidden" name="sort" value="{{ sort_order }}">
 </form>
@@ -50,7 +91,8 @@
                     </div>
                 </th>
                 <th>题目</th>
-                <th style="width:110px">通过情况</th>
+                <th class="col-diff">难度</th>
+                <th style="width:110px">通过率</th>
                 <th class="col-metric">时限</th>
                 <th class="col-metric">内存</th>
                 <th class="col-actions">操作</th>
@@ -64,13 +106,41 @@
                     <a class="problem-title-link" href="{{ url_for('problems.problem_detail', pid=p.id) }}">
                         {{ p.title }}
                     </a>
+                    {% if p.tags %}
+                    <div class="problem-row-tags">
+                        {% for tag in p.tags %}
+                            {% if loop.index <= 3 %}
+                            <a class="tag-chip" href="{{ url_for('problems.problem_list', tag=tag, per_page=per_page, sort=sort_order) }}">{{ tag }}</a>
+                            {% endif %}
+                        {% endfor %}
+                        {% if p.tags|length > 3 %}
+                        <span class="tag-chip tag-chip--muted">+{{ (p.tags|length) - 3 }}</span>
+                        {% endif %}
+                        {% if is_admin and p.visibility != 'published' %}
+                        <span class="tag-chip tag-chip--muted">{{ visibility_labels[p.visibility] }}</span>
+                        {% endif %}
+                    </div>
+                    {% elif is_admin and p.visibility != 'published' %}
+                    <div class="problem-row-tags">
+                        <span class="tag-chip tag-chip--muted">{{ visibility_labels[p.visibility] }}</span>
+                    </div>
+                    {% endif %}
                 </td>
                 <td>
-                    <span class="ac-stat">
-                        <span class="ac-stat__ac">{{ p.ac_users }}</span>
-                        <span class="ac-stat__sep">/</span>
-                        <span class="ac-stat__total">{{ p.submit_users }}</span>
+                    {% if p.difficulty %}
+                    <span class="difficulty-pill difficulty-pill--{{ p.difficulty }}">{{ p.difficulty }}</span>
+                    {% else %}
+                    <span class="text-muted small">—</span>
+                    {% endif %}
+                </td>
+                <td>
+                    {% if p.pass_rate is not none %}
+                    <span class="ac-stat" title="{{ p.ac_users }} / {{ p.submit_users }} 人">
+                        <span class="ac-stat__ac">{{ "%.0f"|format(p.pass_rate) }}%</span>
                     </span>
+                    {% else %}
+                    <span class="text-muted small">—</span>
+                    {% endif %}
                 </td>
                 <td class="col-metric"><span class="meta-pill">{{ "%.1f"|format(p.time_limit) }}s</span></td>
                 <td class="col-metric"><span class="meta-pill muted-pill">{{ p.memory_limit }}MB</span></td>
@@ -88,74 +158,14 @@
             {% endfor %}
         </tbody>
     </table>
-    <div class="pagination-bar">
-        {% if total_pages > 1 %}
-        <nav aria-label="题目列表分页" class="pagination-bar__nav">
-            <ul class="pagination pagination-sm mb-0 justify-content-center">
-                <li class="page-item {% if not has_prev %}disabled{% endif %}">
-                    {% if has_prev %}
-                    <a class="page-link" href="{{ page_url('problems.problem_list', page=page - 1, params=list_query) }}">上一页</a>
-                    {% else %}
-                    <span class="page-link">上一页</span>
-                    {% endif %}
-                </li>
-                {% for item in pagination_items %}
-                {% if item == 'ellipsis' %}
-                <li class="page-item disabled" aria-hidden="true">
-                    <span class="page-link page-link--ellipsis">…</span>
-                </li>
-                {% else %}
-                <li class="page-item {% if item == page %}active{% endif %}">
-                    <a class="page-link" href="{{ page_url('problems.problem_list', page=item, params=list_query) }}"
-                       {% if item == page %}aria-current="page"{% endif %}>{{ item }}</a>
-                </li>
-                {% endif %}
-                {% endfor %}
-                <li class="page-item {% if not has_next %}disabled{% endif %}">
-                    {% if has_next %}
-                    <a class="page-link" href="{{ page_url('problems.problem_list', page=page + 1, params=list_query) }}">下一页</a>
-                    {% else %}
-                    <span class="page-link">下一页</span>
-                    {% endif %}
-                </li>
-            </ul>
-        </nav>
-        <form class="page-jump-form" method="get" action="{{ url_for('problems.problem_list') }}">
-            {% for key, val in list_query.items() %}
-            <input type="hidden" name="{{ key }}" value="{{ val }}">
-            {% endfor %}
-            <label class="page-jump-form__label" for="page-jump-select">跳至</label>
-            <select id="page-jump-select" name="page" class="form-select form-select-sm"
-                    onchange="this.form.submit()" aria-label="选择页码">
-                {% for p in range(1, total_pages + 1) %}
-                <option value="{{ p }}" {% if p == page %}selected{% endif %}>{{ p }}</option>
-                {% endfor %}
-            </select>
-            <span class="page-jump-form__suffix">/ {{ total_pages }} 页</span>
-        </form>
-        {% else %}
-        <div class="pagination-bar__nav"></div>
-        {% endif %}
-        <form class="per-page-form" method="get" action="{{ url_for('problems.problem_list') }}">
-            <input type="hidden" name="page" value="1">
-            {% if search_q %}
-            <input type="hidden" name="q" value="{{ search_q }}">
-            {% endif %}
-            <input type="hidden" name="sort" value="{{ sort_order }}">
-            <label class="per-page-form__label" for="per-page-select">每页</label>
-            <select id="per-page-select" name="per_page" class="form-select form-select-sm"
-                    onchange="this.form.submit()">
-                {% for n in per_page_options %}
-                <option value="{{ n }}" {% if n == per_page %}selected{% endif %}>{{ n }} 道</option>
-                {% endfor %}
-            </select>
-        </form>
-    </div>
+    {% with endpoint='problems.problem_list', aria_label='题目列表分页', total_count=total_count, per_page_unit='道' %}
+    {% include "partials/pagination_bar.html" %}
+    {% endwith %}
 </div>
-{% elif search_q %}
+{% elif search_q or difficulty_filter or status_filter or tag_filter or visibility_filter %}
 <div class="app-card empty-state">
     <h4>未找到匹配题目</h4>
-    <p class="text-muted mb-3">没有题目包含「{{ search_q }}」相关关键词，请换词重试或<a href="{{ url_for('problems.problem_list', per_page=per_page, sort=sort_order) }}">查看全部题目</a>。</p>
+    <p class="text-muted mb-3">没有题目匹配当前筛选条件，请调整后重试或<a href="{{ url_for('problems.problem_list', per_page=per_page, sort=sort_order) }}">查看全部题目</a>。</p>
 </div>
 {% else %}
 <div class="app-card empty-state">

@@ -8,7 +8,7 @@
 #   - 输出 <out_executable> 必须能被 execl(<out>, <out>, NULL) 直接执行
 #   - Python / Java 通过生成 shell 包装脚本统一接口
 #   - Java 强制类名 = 文件名（不含 .java），且是 public class
-#   - 出错以非 0 退出，并把编译错误打到 stderr
+#   - 出错以非 0 退出，并把编译错误打到 stde
 
 set -eu
 

@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS problems (
     sample_output TEXT   NOT NULL DEFAULT '', -- 样例输出
     samples_json TEXT    NOT NULL DEFAULT '[]', -- 多组样例 JSON
     protocol_doc TEXT    NOT NULL DEFAULT '', -- 保留字段，题面已含全部说明
+    tags          TEXT    NOT NULL DEFAULT '', -- 逗号分隔的题目标签
+    visibility    TEXT    NOT NULL DEFAULT 'published', -- draft / published / hidden
     problem_dir  TEXT    NOT NULL UNIQUE,     -- 物理目录名，如 "guess-number"
     time_limit   REAL    NOT NULL DEFAULT 1.0,
     memory_limit INTEGER NOT NULL DEFAULT 256,
@@ -59,6 +61,27 @@ CREATE TABLE IF NOT EXISTS submissions (
 
 CREATE INDEX IF NOT EXISTS ix_subs_problem ON submissions(problem_id);
 CREATE INDEX IF NOT EXISTS ix_subs_created ON submissions(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS judge_jobs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    submission_id INTEGER NOT NULL UNIQUE REFERENCES submissions(id) ON DELETE CASCADE,
+    status        TEXT    NOT NULL DEFAULT 'queued',
+        -- queued / running / done / failed / canceled
+    priority      INTEGER NOT NULL DEFAULT 0,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    max_attempts  INTEGER NOT NULL DEFAULT 3,
+    run_after     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    locked_at     TIMESTAMP,
+    locked_by     TEXT,
+    last_error    TEXT,
+    created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS ix_judge_jobs_status
+    ON judge_jobs(status, run_after, priority, id);
+CREATE INDEX IF NOT EXISTS ix_judge_jobs_submission
+    ON judge_jobs(submission_id);
 """
 
 
@@ -90,10 +113,18 @@ def db_init(app: Flask) -> None:
             conn.executescript(SCHEMA_SQL)
             _ensure_problem_columns(conn)
             _ensure_submission_columns(conn)
+            _ensure_judge_jobs_table(conn)
             _normalize_legacy_submissions(conn)
+            if int(conn.execute("SELECT COUNT(*) FROM submissions").fetchone()[0]) == 0:
+                reset_submission_id_sequence(conn)
             conn.commit()
         finally:
             conn.close()
+
+
+def reset_submission_id_sequence(conn: sqlite3.Connection) -> None:
+    """清空 submissions 后调用，使下一条提交记录的 id 从 1 开始。"""
+    conn.execute("DELETE FROM sqlite_sequence WHERE name = 'submissions'")
 
 
 def get_db() -> sqlite3.Connection:
@@ -125,6 +156,41 @@ def _ensure_problem_columns(conn: sqlite3.Connection) -> None:
                 "UPDATE problems SET samples_json = ? WHERE id = ?",
                 (json.dumps(samples, ensure_ascii=False), row["id"]),
             )
+    if "difficulty" not in cols:
+        conn.execute(
+            "ALTER TABLE problems ADD COLUMN difficulty TEXT NOT NULL DEFAULT ''"
+        )
+    if "tags" not in cols:
+        conn.execute("ALTER TABLE problems ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+    if "visibility" not in cols:
+        conn.execute(
+            "ALTER TABLE problems ADD COLUMN visibility TEXT NOT NULL DEFAULT 'published'"
+        )
+
+
+def _ensure_judge_jobs_table(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS judge_jobs (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            submission_id INTEGER NOT NULL UNIQUE REFERENCES submissions(id) ON DELETE CASCADE,
+            status        TEXT    NOT NULL DEFAULT 'queued',
+            priority      INTEGER NOT NULL DEFAULT 0,
+            attempts      INTEGER NOT NULL DEFAULT 0,
+            max_attempts  INTEGER NOT NULL DEFAULT 3,
+            run_after     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            locked_at     TIMESTAMP,
+            locked_by     TEXT,
+            last_error    TEXT,
+            created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS ix_judge_jobs_status
+            ON judge_jobs(status, run_after, priority, id);
+        CREATE INDEX IF NOT EXISTS ix_judge_jobs_submission
+            ON judge_jobs(submission_id);
+        """
+    )
 
 
 def _ensure_submission_columns(conn: sqlite3.Connection) -> None:
@@ -139,6 +205,14 @@ def _ensure_submission_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE submissions ADD COLUMN time_used REAL")
     if "memory_used" not in cols:
         conn.execute("ALTER TABLE submissions ADD COLUMN memory_used INTEGER")
+    if "judge_started_at" not in cols:
+        conn.execute("ALTER TABLE submissions ADD COLUMN judge_started_at TIMESTAMP")
+    if "judge_error" not in cols:
+        conn.execute("ALTER TABLE submissions ADD COLUMN judge_error TEXT")
+    if "judge_worker" not in cols:
+        conn.execute("ALTER TABLE submissions ADD COLUMN judge_worker TEXT")
+    if "judge_sandbox" not in cols:
+        conn.execute("ALTER TABLE submissions ADD COLUMN judge_sandbox TEXT")
 
 
 def _normalize_legacy_submissions(conn: sqlite3.Connection) -> None:

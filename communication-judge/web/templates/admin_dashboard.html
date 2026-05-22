@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge_compact as status_badge %}
+{% block title %}管理后台{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h2 class="page-title">评测运维</h2>
+        <p class="page-subtitle mb-0">通信题、测试数据、异步评测队列与沙盒状态。</p>
+    </div>
+</div>
+
+{% include "partials/admin_nav.html" %}
+
+<div class="stats-grid mb-4">
+    <div class="stat-card">
+        <div class="stat-card__value">{{ stats.problems }}</div>
+        <div class="stat-card__label">题目</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ stats.draft_problems }}</div>
+        <div class="stat-card__label">草稿题</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ stats.hidden_problems }}</div>
+        <div class="stat-card__label">隐藏题</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ stats.submissions }}</div>
+        <div class="stat-card__label">提交</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ stats.participants }}</div>
+        <div class="stat-card__label">提交昵称</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ stats.pending_judge }}</div>
+        <div class="stat-card__label">排队/评测中</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ queue_pending }}</div>
+        <div class="stat-card__label">持久队列 ({{ workers }} worker)</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ stats.env_fail }}</div>
+        <div class="stat-card__label">环境错误</div>
+    </div>
+</div>
+
+<div class="app-card mb-4">
+    <div class="app-card-header">评测机状态</div>
+    <div class="app-card-body">
+        <div class="monitor-grid">
+            <div>
+                <div class="text-muted small">沙盒配置</div>
+                <div class="fw-semibold">isolate/rlimit + seccomp(auto)</div>
+            </div>
+            <div>
+                <div class="text-muted small">Job 等待 / 运行 / 失败</div>
+                <div class="fw-semibold">
+                    {{ monitor.job_counts.get('queued', 0) }} /
+                    {{ monitor.job_counts.get('running', 0) }} /
+                    {{ monitor.job_counts.get('failed', 0) }}
+                </div>
+            </div>
+            <div>
+                <div class="text-muted small">平均评测耗时</div>
+                <div class="fw-semibold">{{ monitor.avg_time | fmt_time_used }}</div>
+            </div>
+            <div>
+                <div class="text-muted small">磁盘空间</div>
+                <div class="fw-semibold">
+                    可用 {{ monitor.disk_free | fmt_file_size }} /
+                    总计 {{ monitor.disk_total | fmt_file_size }}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-6">
+        <div class="app-card">
+            <div class="app-card-header d-flex justify-content-between">
+                <span>快捷操作</span>
+            </div>
+            <div class="app-card-body d-grid gap-2">
+                <a class="btn btn-outline-primary" href="{{ url_for('problems.problem_new') }}">录入新题</a>
+                <a class="btn btn-outline-primary" href="{{ url_for('submissions.admin_judge_queue') }}">评测队列</a>
+                <a class="btn btn-outline-warning"
+                   href="{{ url_for('submissions.submission_list', status='ENV') }}">查看 ENV 提交</a>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="app-card overflow-hidden">
+            <div class="app-card-header">最近题目</div>
+            {% if recent_problems %}
+            <ul class="list-group list-group-flush">
+                {% for p in recent_problems %}
+                <li class="list-group-item d-flex justify-content-between">
+                    <a href="{{ url_for('problems.problem_detail', pid=p.id) }}">{{ p.title }}</a>
+                    <span class="text-muted small">
+                        {{ p.problem_dir }}
+                        {% if p.visibility != 'published' %} · {{ p.visibility }}{% endif %}
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <div class="app-card-body text-muted">暂无题目</div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="col-12">
+        <div class="app-card overflow-hidden">
+            <div class="app-card-header">需关注的提交</div>
+            {% if recent_fail %}
+            <table class="table table-clean mb-0">
+                <thead class="table-light">
+                    <tr><th>#</th><th>题目</th><th>用户</th><th>状态</th><th>时间</th></tr>
+                </thead>
+                <tbody>
+                    {% for s in recent_fail %}
+                    <tr>
+                        <td><a href="{{ url_for('submissions.submission_detail', sid=s.id) }}">{{ s.id }}</a></td>
+                        <td>{{ s.problem_title }}</td>
+                        <td>{{ s.nickname }}</td>
+                        <td>{{ status_badge(s.status) }}</td>
+                        <td class="text-muted small">{{ s.created_at | fmt_time }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% else %}
+            <div class="app-card-body text-muted mb-0">当前没有排队或异常提交。</div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="col-12">
+        <div class="app-card overflow-hidden">
+            <div class="app-card-header">最近评测错误</div>
+            {% if monitor.recent_errors %}
+            <table class="table table-clean mb-0">
+                <thead class="table-light">
+                    <tr><th>#</th><th>题目</th><th>用户</th><th>状态</th><th>错误摘要</th><th>时间</th></tr>
+                </thead>
+                <tbody>
+                    {% for s in monitor.recent_errors %}
+                    <tr>
+                        <td><a href="{{ url_for('submissions.submission_detail', sid=s.id) }}">#{{ s.id }}</a></td>
+                        <td>{{ s.problem_title }}</td>
+                        <td>{{ s.nickname }}</td>
+                        <td>{{ status_badge(s.status) }}</td>
+                        <td class="text-danger small">
+                            {{ (s.judge_error or s.detail or '')[:140] }}{% if (s.judge_error or s.detail or '')|length > 140 %}…{% endif %}
+                        </td>
+                        <td class="text-muted small">{{ s.created_at | fmt_time }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% else %}
+            <div class="app-card-body text-muted small">暂无评测错误。</div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

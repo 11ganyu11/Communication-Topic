@@ -1,0 +1,12 @@
+<nav class="admin-subnav mb-4" aria-label="原型运维导航">
+    <a class="admin-subnav__item {% if current_endpoint == 'admin.dashboard' %}is-active{% endif %}"
+       href="{{ url_for('admin.dashboard') }}">概览</a>
+    <a class="admin-subnav__item {% if current_endpoint == 'submissions.admin_judge_queue' %}is-active{% endif %}"
+       href="{{ url_for('submissions.admin_judge_queue') }}">评测队列</a>
+    <a class="admin-subnav__item {% if current_endpoint in ('problems.problem_new', 'problems.problem_edit', 'problems.problem_testcases') %}is-active{% endif %}"
+       href="{{ url_for('problems.problem_new') }}">录入题目</a>
+    <a class="admin-subnav__item"
+       href="{{ url_for('problems.problem_list') }}">题库</a>
+    <a class="admin-subnav__item"
+       href="{{ url_for('submissions.submission_list', status='ENV') }}">异常提交</a>
+</nav>

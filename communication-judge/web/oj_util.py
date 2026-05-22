@@ -1,6 +1,7 @@
 """OJ 展示层工具：状态文案、评测输出解析等。"""
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from typing import Any
@@ -67,6 +68,7 @@ _METRICS_RE = re.compile(
     r"\[metrics\]\s+time_sec=([\d.eE+-]+)\s+memory_kb=(\d+)",
     re.IGNORECASE,
 )
+_COMM_TRACE_PREFIX = "[cj-trace] "
 
 
 def normalize_status(status: str, score: float = 0.0) -> str:
@@ -119,6 +121,34 @@ def public_result_message(status: str, detail: str | None) -> str:
     return STATUS_HINTS.get(status, detail or "")
 
 
+def public_compile_excerpt(raw_output: str | None, *, max_lines: int = 18) -> str:
+    """提取可给选手看的编译错误摘要，避免只显示笼统 CE。"""
+    text = (raw_output or "").replace("\r\n", "\n").replace("\r", "\n")
+    if not text:
+        return ""
+
+    marker = "----- stderr -----"
+    if marker in text:
+        text = text.split(marker, 1)[1]
+
+    lines: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip()
+        if not line:
+            continue
+        if line.startswith("[run.sh]") or line.startswith("[compile.sh] built:"):
+            continue
+        lines.append(line)
+
+    if not lines:
+        return ""
+    if len(lines) > max_lines:
+        shown = lines[:max_lines]
+        shown.append(f"... 还有 {len(lines) - max_lines} 行已省略")
+        lines = shown
+    return "\n".join(lines)
+
+
 def parse_testcase_results(raw_output: str) -> list[dict[str, Any]]:
     """从 run.sh / judge 的 stdout 解析各测试点结果。"""
     cases: list[dict[str, Any]] = []
@@ -152,12 +182,140 @@ def parse_testcase_results(raw_output: str) -> list[dict[str, Any]]:
         if vm:
             pct = float(vm.group(2) or 0)
             current["status"] = normalize_status(vm.group(1), pct)
-            current["score"] = 100.0 if current["status"] == "AC" else -100.0
+            current["score_pct"] = pct
+            current["score"] = current["full_score"] * pct / 100.0
             current["message"] = (vm.group(3) or "").strip()
 
     if current is not None:
         cases.append(current)
     return cases
+
+
+def testcase_failure_summary(testcases: list[dict[str, Any]]) -> str:
+    for tc in testcases:
+        status = str(tc.get("status") or "")
+        if status and status != "AC":
+            msg = str(tc.get("message") or STATUS_HINTS.get(status, status)).strip()
+            input_name = str(tc.get("input") or "")
+            prefix = f"测试点 #{tc.get('index')}"
+            if input_name:
+                prefix += f"（{input_name}）"
+            return f"{prefix}：{status} · {msg}"
+    return ""
+
+
+def _trace_endpoint_label(name: str) -> str:
+    key = (name or "").strip().lower()
+    if key == "manager":
+        return "Manager"
+    if key == "alice":
+        return "Alice"
+    if key == "bob":
+        return "Bob"
+    return name or "—"
+
+
+def _trace_endpoint_class(name: str) -> str:
+    key = (name or "").strip().lower()
+    if key in {"manager", "alice", "bob"}:
+        return key
+    return "other"
+
+
+def parse_communication_trace(
+    raw_output: str | None,
+    *,
+    max_events: int = 300,
+) -> dict[str, Any]:
+    """解析 checkerlib/protocol.hpp 自动输出的通信轨迹。"""
+    events: list[dict[str, Any]] = []
+    total = 0
+    current_test: int | None = None
+    current_input = ""
+
+    for raw_line in (raw_output or "").replace("\r\n", "\n").replace("\r", "\n").splitlines():
+        line = raw_line.strip()
+        hm = _TEST_HEADER_RE.match(line)
+        if hm:
+            current_test = int(hm.group(1))
+            current_input = hm.group(2)
+            continue
+
+        if not line.startswith(_COMM_TRACE_PREFIX):
+            continue
+        total += 1
+        if len(events) >= max_events:
+            continue
+
+        try:
+            data = json.loads(line[len(_COMM_TRACE_PREFIX):])
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(data, dict):
+            continue
+
+        direction = str(data.get("direction") or "")
+        src = dst = ""
+        if "->" in direction:
+            src, dst = direction.split("->", 1)
+        payload = str(data.get("payload") or "")
+        truncated = bool(data.get("truncated"))
+        if truncated:
+            payload += "..."
+
+        try:
+            seq = int(data.get("seq") or total)
+        except (TypeError, ValueError):
+            seq = total
+        try:
+            byte_count = int(data.get("bytes") or 0)
+        except (TypeError, ValueError):
+            byte_count = 0
+
+        events.append({
+            "seq": seq,
+            "test_index": current_test,
+            "test_input": current_input,
+            "peer": _trace_endpoint_label(str(data.get("peer") or "")),
+            "from": _trace_endpoint_label(src),
+            "to": _trace_endpoint_label(dst),
+            "from_class": _trace_endpoint_class(src),
+            "to_class": _trace_endpoint_class(dst),
+            "direction": direction,
+            "kind": str(data.get("kind") or "line"),
+            "bytes": byte_count,
+            "payload": payload,
+            "truncated": truncated,
+        })
+
+    return {
+        "events": events,
+        "total": total,
+        "omitted": max(0, total - len(events)),
+        "limit": max_events,
+    }
+
+
+def public_judge_excerpt(raw_output: str | None, *, max_lines: int = 24) -> str:
+    """给普通用户看的评测摘要，避免暴露路径、命令行和完整调试日志。"""
+    if not raw_output:
+        return ""
+    lines: list[str] = []
+    for raw_line in raw_output.replace("\r\n", "\n").replace("\r", "\n").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("[Test "):
+            lines.append(line)
+        elif line.startswith("[metrics]"):
+            lines.append(line)
+        elif _VERDICT_RE.match(line):
+            lines.append(line)
+        if len(lines) >= max_lines:
+            break
+    if len(lines) >= max_lines:
+        lines.append("... 其余日志已省略，管理员可查看完整日志")
+    return "\n".join(lines)
 
 
 LANG_FROM_EXT: dict[str, str] = {
@@ -209,6 +367,38 @@ def format_memory_used(kb: int | None, problem_limit_mb: int | None = None) -> s
     if kb is None or kb < 0:
         return "—"
     return f"{kb} KB"
+
+
+def pagination_items(
+    current: int, total: int, *, sibling_count: int = 2
+) -> list[int | str]:
+    """
+    生成分页项：整数为可点击页码，'ellipsis' 表示省略号。
+    始终包含第 1 页与最后一页，当前页两侧各 sibling_count 页。
+    """
+    if total <= 0:
+        return []
+    if total == 1:
+        return [1]
+    if total <= 1 + 2 * sibling_count + 2:
+        return list(range(1, total + 1))
+
+    pages: set[int] = {1, total}
+    pages.update(
+        range(
+            max(1, current - sibling_count),
+            min(total, current + sibling_count) + 1,
+        )
+    )
+
+    items: list[int | str] = []
+    prev = 0
+    for p in sorted(pages):
+        if prev and p - prev > 1:
+            items.append("ellipsis")
+        items.append(p)
+        prev = p
+    return items
 
 
 def format_time(value: Any) -> str:

@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import os
@@ -34,10 +35,12 @@ from oj_util import (
     status_badge_class,
     status_label,
 )
-from routes_auth import bp_auth
 from routes_home import bp_home
+from routes_auth import bp_auth
 from routes_problems import bp_problems
 from routes_submissions import bp_submissions
+from judge_queue import init_judge_workers
+from routes_admin import bp_admin
 
 
 # ---------- 路径常量（被多个模块复用）----------
@@ -55,16 +58,17 @@ def create_app() -> Flask:
 
     # 让所有模块都能通过 app.config 拿到这几个路径，避免硬编码
     app.config.update(
-        SECRET_KEY="change-me-in-real-deploy",
+        SECRET_KEY=os.environ.get("SECRET_KEY", "change-me-in-real-deploy"),
+        ADMIN_USERNAME=os.environ.get("ADMIN_USERNAME", "admin"),
+        ADMIN_PASSWORD=os.environ.get("ADMIN_PASSWORD", "admin"),
+        PERMANENT_SESSION_LIFETIME=timedelta(days=7),
         PROJECT_ROOT=str(PROJECT_ROOT),
         PROBLEMS_DIR=str(PROBLEMS_DIR),
         UPLOADS_DIR=str(UPLOADS_DIR),
         DB_PATH=str(DB_PATH),
         RUN_SH=str(RUN_SH),
         MAX_CONTENT_LENGTH=200 * 1024 * 1024, # 允许导入较大的测试点压缩包
-        ADMIN_USERNAME=os.environ.get("ADMIN_USERNAME", "admin"),
-        ADMIN_PASSWORD=os.environ.get("ADMIN_PASSWORD", "admin"),
-        PERMANENT_SESSION_LIFETIME=86400 * 7,  # 登录态保留 7 天
+        JUDGE_WORKERS=int(os.environ.get("JUDGE_WORKERS", "1")),
     )
 
     INSTANCE_DIR.mkdir(parents=True, exist_ok=True)
@@ -72,6 +76,7 @@ def create_app() -> Flask:
     PROBLEMS_DIR.mkdir(parents=True, exist_ok=True)
 
     db_init(app)
+    init_judge_workers(app)
 
     app.jinja_env.filters["md"] = render_markdown
     app.jinja_env.filters["fmt_time"] = format_time
@@ -94,8 +99,10 @@ def create_app() -> Flask:
     @app.context_processor
     def _inject_globals():
         from flask import request
+
         return {
             "is_admin": is_admin(),
+            "current_user": None,
             "current_endpoint": request.endpoint or "",
         }
 
@@ -103,6 +110,7 @@ def create_app() -> Flask:
     app.register_blueprint(bp_auth)
     app.register_blueprint(bp_problems)
     app.register_blueprint(bp_submissions)
+    app.register_blueprint(bp_admin)
 
     @app.errorhandler(404)
     def not_found(_e):

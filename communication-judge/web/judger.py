@@ -24,6 +24,7 @@ import time
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Optional
+import sys
 
 from oj_util import _VERDICT_RE, normalize_status, parse_resource_maxima
 
@@ -37,6 +38,7 @@ class JudgeResult:
     elapsed_sec: float
     time_used: float | None = None      # 各测试点用时最大值（秒）
     memory_used_kb: int | None = None   # 各测试点内存最大值（KB）
+    sandbox: str = ""                   # isolate / rlimit-only
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -66,6 +68,8 @@ def judge(
     bob_src: str,
     test_index: Optional[int] = None,
     timeout_sec: float = 300.0,
+    sandbox: bool = True,
+    use_json: bool = True,
 ) -> JudgeResult:
     """
     跑一次评测。注意全部用绝对路径，避免 cwd 歧义。
@@ -78,21 +82,76 @@ def judge(
         test_index   : 只跑某一个测试点（1-based），None 表示全部
         timeout_sec  : run.sh 整体超时；超过则杀掉
     """
-    cmd = ["bash", run_sh, problem_dir, alice_src, bob_src]
-    if test_index is not None:
-        cmd.append(str(test_index))
-
+    root = Path(run_sh).resolve().parent.parent
+    service_py = root / "scripts" / "cj_service.py"
     t0 = time.monotonic()
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout_sec,
-            check=False,
-        )
-        elapsed = time.monotonic() - t0
-        combined = (proc.stdout or "") + "\n----- stderr -----\n" + (proc.stderr or "")
+        if use_json and service_py.is_file():
+            import json as _json
+
+            req = {
+                "problem_dir": str(Path(problem_dir).resolve()),
+                "alice_src": str(Path(alice_src).resolve()),
+                "bob_src": str(Path(bob_src).resolve()),
+                "test_index": test_index,
+                "sandbox": sandbox,
+            }
+            env = os.environ.copy()
+            if not sandbox:
+                env["CJ_SANDBOX"] = "0"
+            proc = subprocess.run(
+                [sys.executable, str(service_py), "--json"],
+                input=_json.dumps(req),
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+                check=False,
+                env=env,
+            )
+            elapsed = time.monotonic() - t0
+            if proc.returncode == 0 and proc.stdout.strip():
+                try:
+                    data = _json.loads(proc.stdout)
+                    max_time, max_mem = None, None
+                    for tc in data.get("testcases") or []:
+                        if tc.get("time_sec") is not None:
+                            max_time = (
+                                tc["time_sec"]
+                                if max_time is None
+                                else max(max_time, tc["time_sec"])
+                            )
+                        if tc.get("memory_kb") is not None:
+                            max_mem = (
+                                tc["memory_kb"]
+                                if max_mem is None
+                                else max(max_mem, tc["memory_kb"])
+                            )
+                    return JudgeResult(
+                        status=data.get("status", "RE"),
+                        score=float(data.get("score", 0)),
+                        detail=data.get("detail", ""),
+                        raw_output=data.get("raw_log", "") + (proc.stderr or ""),
+                        elapsed_sec=float(data.get("elapsed_sec", elapsed)),
+                        time_used=max_time,
+                        memory_used_kb=max_mem,
+                        sandbox=str(data.get("sandbox") or ""),
+                    )
+                except _json.JSONDecodeError:
+                    pass
+            combined = (proc.stdout or "") + "\n----- stderr -----\n" + (proc.stderr or "")
+        else:
+            cmd = ["bash", run_sh, problem_dir, alice_src, bob_src]
+            if test_index is not None:
+                cmd.append(str(test_index))
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+                check=False,
+            )
+            elapsed = time.monotonic() - t0
+            combined = (proc.stdout or "") + "\n----- stderr -----\n" + (proc.stderr or "")
     except FileNotFoundError:
         return JudgeResult(
             status="ENV", score=0,

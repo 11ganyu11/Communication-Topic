@@ -1,0 +1,21 @@
+{
+  "title": "Binary Ping-Pong",
+  "problem_dir": "binary-ping",
+  "protocol": {
+    "mode": "binary_u32le",
+    "description": "每条消息为 4 字节小端长度 + 载荷；Alice 与 Bob 双向交换二进制帧"
+  },
+  "submission_model": "process_io",
+  "limits": {
+    "tl_alice_sec": 1.0,
+    "tl_bob_sec": 1.0,
+    "tl_manager_sec": 3.0,
+    "ml_alice_mb": 64,
+    "ml_bob_mb": 64,
+    "ml_manager_mb": 128
+  },
+  "testcases": [
+    { "input": "testdata/1.in", "score": 50 },
+    { "input": "testdata/2.in", "score": 50 }
+  ]
+}

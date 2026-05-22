@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}原神oj{% endblock %}</title>
+    <title>{% block title %}通信题评测系统{% endblock %}</title>
     <link rel="stylesheet"
           href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
@@ -13,7 +13,7 @@
 
 <nav class="navbar navbar-expand-lg navbar-light qoj-navbar">
     <div class="container qoj-container">
-        <a class="navbar-brand qoj-brand" href="{{ url_for('home.index') }}">原神oj</a>
+        <a class="navbar-brand qoj-brand" href="{{ url_for('home.index') }}">通信题评测系统</a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse"
                 data-bs-target="#qojNav" aria-controls="qojNav" aria-expanded="false"
                 aria-label="展开菜单">
@@ -27,29 +27,43 @@
                 </li>
                 <li class="nav-item">
                     <a class="nav-link {% if current_endpoint and current_endpoint.startswith('problems.') and current_endpoint != 'problems.problem_new' %}active{% endif %}"
-                       href="{{ url_for('problems.problem_list') }}">题目</a>
+                       href="{{ url_for('problems.problem_list') }}">通信题</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link {% if current_endpoint and current_endpoint.startswith('submissions.') %}active{% endif %}"
+                    <a class="nav-link {% if current_endpoint == 'submissions.submission_list' or current_endpoint == 'submissions.submission_detail' %}active{% endif %}"
                        href="{{ url_for('submissions.submission_list') }}">提交记录</a>
                 </li>
                 {% if is_admin %}
                 <li class="nav-item">
-                    <a class="nav-link {% if current_endpoint in ('problems.problem_new', 'problems.problem_edit') %}active{% endif %}"
+                    <a class="nav-link {% if current_endpoint == 'problems.problem_new' %}active{% endif %}"
                        href="{{ url_for('problems.problem_new') }}">录入题目</a>
                 </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if current_endpoint == 'submissions.admin_judge_queue' %}active{% endif %}"
+                       href="{{ url_for('submissions.admin_judge_queue') }}">评测队列</a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if current_endpoint == 'admin.dashboard' %}active{% endif %}"
+                       href="{{ url_for('admin.dashboard') }}">运维概览</a>
+                </li>
+                {% endif %}
                 <li class="nav-item qoj-nav-divider" aria-hidden="true"></li>
+                {% if is_admin %}
                 <li class="nav-item">
                     <span class="qoj-admin-badge">管理员</span>
                 </li>
                 <li class="nav-item">
-                    <form method="post" action="{{ url_for('auth.logout') }}" class="qoj-logout-form">
-                        <button type="submit" class="btn btn-sm qoj-btn-logout">退出</button>
+                    <form class="qoj-logout-form" method="post"
+                          action="{{ url_for('auth.admin_logout') }}">
+                        <button type="submit" class="btn btn-sm btn-outline-secondary qoj-btn-logout">
+                            登出
+                        </button>
                     </form>
                 </li>
                 {% else %}
                 <li class="nav-item">
-                    <a class="nav-link" href="{{ url_for('auth.login') }}">登录</a>
+                    <a class="btn btn-sm btn-outline-primary"
+                       href="{{ url_for('auth.admin_login') }}">管理员登录</a>
                 </li>
                 {% endif %}
             </ul>

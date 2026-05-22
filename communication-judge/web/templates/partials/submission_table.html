@@ -6,7 +6,7 @@
                 <th class="col-sub-id">ID</th>
                 {% if show_problem %}<th>题目</th>{% endif %}
                 <th>提交者</th>
-                <th>结果</th>
+                <th class="col-sub-status">结果</th>
                 <th class="col-sub-metric">得分</th>
                 <th class="col-sub-metric">用时</th>
                 <th class="col-sub-metric">内存</th>
@@ -33,12 +33,9 @@
                 </td>
                 {% endif %}
                 <td>
-                    <a class="text-muted"
-                       href="{{ url_for('submissions.submission_list', nickname=s.nickname) }}">
-                        {{ s.nickname }}
-                    </a>
+                    <span class="text-muted">{{ s.nickname }}</span>
                 </td>
-                <td>
+                <td class="col-sub-status">
                     <a class="verdict-link"
                        href="{{ url_for('submissions.submission_detail', sid=s.id) }}">
                         {{ status_badge(s.status) }}
@@ -47,7 +44,7 @@
                 <td class="fw-semibold">{{ s.disp_score }}</td>
                 <td class="text-muted small">{{ s.disp_time_used }}</td>
                 <td class="text-muted small">{{ s.disp_memory }}</td>
-                <td>{{ s.disp_language }}</td>
+                <td class="col-sub-lang">{{ s.disp_language }}</td>
                 <td class="text-muted small">{{ s.disp_file_size }}</td>
                 <td class="text-muted small">{{ s.created_at | fmt_time }}</td>
                 {% if show_rejudge %}

@@ -1,0 +1,69 @@
+{# 列表底部分页：需传入 endpoint、page、total_pages、pagination_items、has_prev、has_next、list_query #}
+{# 可选：aria_label、total_count、per_page、per_page_options #}
+<div class="pagination-bar">
+    <nav aria-label="{{ aria_label | default('列表分页') }}" class="pagination-bar__nav">
+        {% if total_count is defined %}
+        <span class="pagination-summary">第 {{ page }} / {{ total_pages }} 页 · 共 {{ total_count }} 条</span>
+        {% else %}
+        <span class="pagination-summary">第 {{ page }} / {{ total_pages }} 页</span>
+        {% endif %}
+        <ul class="pagination pagination-sm mb-0">
+            <li class="page-item {% if not has_prev %}disabled{% endif %}">
+                {% if has_prev %}
+                <a class="page-link" href="{{ page_url(endpoint, page=page - 1, params=list_query) }}">上一页</a>
+                {% else %}
+                <span class="page-link">上一页</span>
+                {% endif %}
+            </li>
+            {% for item in pagination_items %}
+            {% if item == 'ellipsis' %}
+            <li class="page-item disabled" aria-hidden="true">
+                <span class="page-link page-link--ellipsis">…</span>
+            </li>
+            {% else %}
+            <li class="page-item {% if item == page %}active{% endif %}">
+                <a class="page-link" href="{{ page_url(endpoint, page=item, params=list_query) }}"
+                   {% if item == page %}aria-current="page"{% endif %}>{{ item }}</a>
+            </li>
+            {% endif %}
+            {% endfor %}
+            <li class="page-item {% if not has_next %}disabled{% endif %}">
+                {% if has_next %}
+                <a class="page-link" href="{{ page_url(endpoint, page=page + 1, params=list_query) }}">下一页</a>
+                {% else %}
+                <span class="page-link">下一页</span>
+                {% endif %}
+            </li>
+        </ul>
+    </nav>
+    <form class="page-jump-form" method="get" action="{{ url_for(endpoint) }}">
+        {% for key, val in list_query.items() %}
+        <input type="hidden" name="{{ key }}" value="{{ val }}">
+        {% endfor %}
+        <label class="page-jump-form__label" for="page-jump-{{ endpoint | replace('.', '-') }}">跳至</label>
+        <select id="page-jump-{{ endpoint | replace('.', '-') }}" name="page" class="form-select form-select-sm"
+                onchange="this.form.submit()" aria-label="选择页码">
+            {% for p in range(1, total_pages + 1) %}
+            <option value="{{ p }}" {% if p == page %}selected{% endif %}>{{ p }}</option>
+            {% endfor %}
+        </select>
+        <span class="page-jump-form__suffix">/ {{ total_pages }} 页</span>
+    </form>
+    {% if per_page_options %}
+    <form class="per-page-form" method="get" action="{{ url_for(endpoint) }}">
+        <input type="hidden" name="page" value="1">
+        {% for key, val in list_query.items() %}
+        {% if key != 'per_page' %}
+        <input type="hidden" name="{{ key }}" value="{{ val }}">
+        {% endif %}
+        {% endfor %}
+        <label class="per-page-form__label" for="per-page-{{ endpoint | replace('.', '-') }}">每页</label>
+        <select id="per-page-{{ endpoint | replace('.', '-') }}" name="per_page" class="form-select form-select-sm"
+                onchange="this.form.submit()">
+            {% for n in per_page_options %}
+            <option value="{{ n }}" {% if n == per_page %}selected{% endif %}>{{ n }} {{ per_page_unit | default('条') }}</option>
+            {% endfor %}
+        </select>
+    </form>
+    {% endif %}
+</div>
