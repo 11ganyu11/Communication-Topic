@@ -2,8 +2,8 @@
 # compile_function_cpp.sh - 编译洛谷/IOI 风格的“只实现函数、不写 main”的 C++ 提交
 #
 # 用法：
-#   compile_function_cpp.sh alice <source.cpp> <out_executable>
-#   compile_function_cpp.sh bob   <source.cpp> <out_executable>
+#   compile_function_cpp.sh alice <source.cpp> <out_executable> [problem_dir] [header_name]
+#   compile_function_cpp.sh bob   <source.cpp> <out_executable> [problem_dir] [header_name]
 #
 # 当前支持的函数签名：
 #   int Alice(std::string S);
@@ -22,6 +22,8 @@ fi
 ROLE=$1
 SRC=$2
 OUT=$3
+PROBLEM_DIR=${4:-}
+HEADER_NAME=${5:-}
 
 case "$SRC" in
     *.cpp|*.cc|*.cxx) ;;
@@ -37,10 +39,28 @@ OUT_DIR=$(dirname "$OUT_ABS")
 WRAP="$OUT_DIR/${ROLE}_wrapper.cpp"
 mkdir -p "$OUT_DIR"
 
+INCLUDE_FLAGS=()
+if [ -n "$PROBLEM_DIR" ]; then
+    PROBLEM_DIR_ABS=$(realpath "$PROBLEM_DIR")
+    INCLUDE_FLAGS+=( -I"$PROBLEM_DIR_ABS" )
+    if [ -d "$PROBLEM_DIR_ABS/include" ]; then
+        INCLUDE_FLAGS+=( -I"$PROBLEM_DIR_ABS/include" )
+    fi
+fi
+
 if [ "$ROLE" = "alice" ]; then
-    cat > "$WRAP" <<'EOF'
+    if [ -n "$HEADER_NAME" ]; then
+        cat > "$WRAP" <<EOF
+#include <bits/stdc++.h>
+#include "${HEADER_NAME}"
+EOF
+    else
+        cat > "$WRAP" <<'EOF'
 #include <bits/stdc++.h>
 int Alice(std::string S);
+EOF
+    fi
+    cat >> "$WRAP" <<'EOF'
 
 int main() {
     std::ios::sync_with_stdio(false);
@@ -55,9 +75,18 @@ int main() {
 }
 EOF
 elif [ "$ROLE" = "bob" ]; then
-    cat > "$WRAP" <<'EOF'
+    if [ -n "$HEADER_NAME" ]; then
+        cat > "$WRAP" <<EOF
+#include <bits/stdc++.h>
+#include "${HEADER_NAME}"
+EOF
+    else
+        cat > "$WRAP" <<'EOF'
 #include <bits/stdc++.h>
 int Bob(std::string T, int X);
+EOF
+    fi
+    cat >> "$WRAP" <<'EOF'
 
 int main() {
     std::ios::sync_with_stdio(false);
@@ -77,5 +106,5 @@ else
     exit 64
 fi
 
-g++ -O2 -std=c++17 -Wall -static-libstdc++ -o "$OUT_ABS" "$SRC_ABS" "$WRAP"
+g++ -O2 -std=c++17 -Wall -static-libstdc++ "${INCLUDE_FLAGS[@]}" -o "$OUT_ABS" "$SRC_ABS" "$WRAP"
 echo "[compile_function_cpp.sh] built: $OUT_ABS (role=$ROLE, from=$SRC)" >&2

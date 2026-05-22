@@ -30,6 +30,9 @@
     只提交一份 C++ 源码，里面同时实现
     <code>int Alice(std::string S);</code> 和
     <code>int Bob(std::string T, int X);</code>。
+    {% if function_header %}
+    可在代码中 <code>#include "{{ function_header }}"</code>，头文件由题目提供，不需要上传。
+    {% endif %}
     <strong>不要写 main，不要读写标准输入输出。</strong>
     {% else %}
     <strong>提示：</strong> 只提交一份源码，同时实现 Alice 和 Bob 两端逻辑。
@@ -52,10 +55,13 @@
     <div class="mb-3">
         <label class="form-label">源码文件</label>
         <input type="file" name="communication" class="form-control"
-               accept="{% if submission_model == 'cpp_functions' %}.cpp,.cc,.cxx{% else %}.cpp,.cc,.cxx,.c,.py{% endif %}">
+               accept="{% if submission_model == 'cpp_functions' %}.cpp,.cc,.cxx{% else %}.cpp,.cc,.cxx,.c,.py,.java{% endif %}">
         <div class="form-text">
             {% if submission_model == 'cpp_functions' %}
             文件内同时包含 <code>Alice</code> 和 <code>Bob</code> 两个函数。
+            {% if function_header %}
+            可以引用题目头文件 <code>{{ function_header }}</code>。
+            {% endif %}
             {% else %}
             文件内同时包含 Alice 和 Bob 两端逻辑；支持 <code>.cpp / .cc / .cxx / .c / .py / .java</code>。
             {% endif %}

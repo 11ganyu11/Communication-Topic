@@ -30,6 +30,38 @@
                   placeholder="题面建议用五个 ## 标题：题目背景、题目描述、输入格式、输出格式、说明">{{ (form.statement if form else problem.statement if problem else '') or '' }}</textarea>
     </div>
 
+    {% set current_submission_model = (form.submission_model if form else submission_model_default|default('process_io')) or 'process_io' %}
+    <div class="mb-3">
+        <label class="form-label">提交模式</label>
+        <select name="submission_model" class="form-select">
+            <option value="process_io" {% if current_submission_model == 'process_io' %}selected{% endif %}>
+                传统进程通信：选手代码自己写 main，通过 stdin/stdout 通信
+            </option>
+            <option value="cpp_functions" {% if current_submission_model == 'cpp_functions' %}selected{% endif %}>
+                C++ 函数式提交：只实现 Alice/Bob 函数，不写 main
+            </option>
+        </select>
+        <div class="form-text">
+            multi-pass / 洛谷风格通信题通常选择「C++ 函数式提交」，并在下方提供选手需要 include 的头文件。
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">选手头文件名</label>
+        <input type="text" name="header_filename" class="form-control"
+               value="{{ (form.header_filename if form else header_filename_default|default('')) or '' }}"
+               placeholder="例如：communication.h">
+        <div class="form-text">
+            仅函数式提交使用。系统会把该头文件放在题目目录，编译时自动加入 include 路径。
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">选手头文件内容</label>
+        <textarea name="header_src" class="form-control font-monospace" rows="7"
+                  placeholder="#pragma once&#10;#include <string>&#10;int Alice(std::string S);&#10;int Bob(std::string T, int X);">{{ (form.header_src if form else header_src_default|default('')) or '' }}</textarea>
+    </div>
+
     <div class="mb-3">
         <div class="d-flex justify-content-between align-items-center mb-2">
             <label class="form-label mb-0">样例</label>

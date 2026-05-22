@@ -1,4 +1,4 @@
-#include <string>
+#include "communication.h"
 
 int Alice(std::string S) {
     int x = 0;

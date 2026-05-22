@@ -105,7 +105,7 @@ def _submission_display(row) -> dict:
     else:
         d["display_score"] = 0.0
     d["disp_score"] = (
-        "—" if d["status"] in ("PENDING", "JUDGING") else f"{d['display_score']:.2f}"
+        "—" if d["status"] in ("PENDING", "JUDGING") else f"{d['display_score']:.0f}"
     )
     d["can_rejudge"] = bool(path) and Path(path).is_file()
     return d
@@ -218,6 +218,15 @@ def _submission_model(problem) -> str:
         return "process_io"
 
 
+def _function_header(problem) -> str:
+    problem_dir = Path(current_app.config["PROBLEMS_DIR"]) / problem["problem_dir"]
+    try:
+        with open(problem_dir / "problem.json", "r", encoding="utf-8") as f:
+            return json.load(f).get("function_header", {}).get("filename", "")
+    except OSError:
+        return ""
+
+
 # ---------------- 提交页 ----------------
 
 @bp_submissions.route("/submit/<int:pid>", methods=["GET", "POST"])
@@ -230,6 +239,7 @@ def submit(pid: int):
         return render_template("error.html", code=404, msg=f"题目 #{pid} 不存在"), 404
 
     model = _submission_model(problem)
+    function_header = _function_header(problem)
 
     def render_submit_form(status_code: int = 200, **extra):
         saved_nick = (request.cookies.get(NICKNAME_COOKIE) or "").strip()
@@ -242,6 +252,7 @@ def submit(pid: int):
         ctx = {
             "problem": problem,
             "submission_model": model,
+            "function_header": function_header,
             "default_nickname": saved_nick,
             "recent_submissions": recent_submissions,
             "form": request.form,

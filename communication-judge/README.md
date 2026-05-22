@@ -115,6 +115,21 @@ docker run --rm -it cj-judge bash
 4. 把测试输入放到 `testdata/`
 5. （可选）在 `samples/` 放标程供回归测试
 
+提交模式可以在 `problem.json` 里配置：
+
+- 默认 `process_io`：选手代码自己写 `main`，通过 stdin/stdout 与 manager 通信。
+- `cpp_functions`：选手只提交 C++ 函数，不写 `main`；系统会生成 Alice/Bob wrapper。
+- 函数式题可额外提供头文件，例如：
+
+```json
+{
+  "submission_model": "cpp_functions",
+  "function_header": { "filename": "communication.h" }
+}
+```
+
+将 `communication.h` 放在题目目录下，选手源码可直接 `#include "communication.h"`。
+
 最小 `checker.cpp` 模板：
 
 ```cpp

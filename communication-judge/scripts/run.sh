@@ -32,6 +32,13 @@ with open(sys.argv[1]) as f:
 print(d.get("submission_model", "process_io"))
 PYEOF
 )
+FUNCTION_HEADER=$(python3 - "$PJSON" <<'PYEOF'
+import json, sys
+with open(sys.argv[1]) as f:
+    d = json.load(f)
+print(d.get("function_header", {}).get("filename", ""))
+PYEOF
+)
 
 if [ "$SUBMISSION_MODEL" = "cpp_functions" ]; then
     # 新接口：第三个参数可省略；也允许第三个参数直接写测试点编号。
@@ -78,7 +85,7 @@ BOB_BIN="$WORK/bob"
 echo "[run.sh] compiling alice ($ALICE_SRC)..."
 set +e
 if [ "$SUBMISSION_MODEL" = "cpp_functions" ]; then
-    "$ROOT/scripts/compile_function_cpp.sh" alice "$ALICE_SRC" "$ALICE_BIN"
+    "$ROOT/scripts/compile_function_cpp.sh" alice "$ALICE_SRC" "$ALICE_BIN" "$PROBLEM_ABS" "$FUNCTION_HEADER"
 else
     "$ROOT/scripts/compile.sh" "$ALICE_SRC" "$ALICE_BIN"
 fi
@@ -92,7 +99,7 @@ fi
 echo "[run.sh] compiling bob   ($BOB_SRC)..."
 set +e
 if [ "$SUBMISSION_MODEL" = "cpp_functions" ]; then
-    "$ROOT/scripts/compile_function_cpp.sh" bob "$BOB_SRC" "$BOB_BIN"
+    "$ROOT/scripts/compile_function_cpp.sh" bob "$BOB_SRC" "$BOB_BIN" "$PROBLEM_ABS" "$FUNCTION_HEADER"
 else
     "$ROOT/scripts/compile.sh" "$BOB_SRC" "$BOB_BIN"
 fi

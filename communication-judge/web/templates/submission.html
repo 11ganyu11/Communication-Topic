@@ -28,7 +28,7 @@
             </h2>
             <div class="d-flex align-items-center flex-wrap gap-2">
                 {{ status_badge(sub.status) }}
-                <span class="fw-bold">{{ "%.2f"|format(sub.display_score) }} 分</span>
+                <span class="fw-bold">{{ "%.0f"|format(sub.display_score) }} 分</span>
             </div>
             {% if result_message %}
             <p class="result-hint mb-0 mt-2">{{ result_message }}</p>
@@ -82,7 +82,7 @@
                     <span class="verdict verdict-{{ tc.status | lower }}">{{ tc.status }}</span>
                     {% else %}—{% endif %}
                 </td>
-                <td>{{ "%.2f"|format(tc.score) }}</td>
+                <td>{{ "%.0f"|format(tc.score) }}</td>
                 <td class="text-muted small">
                     {% if tc.time_sec is defined and tc.time_sec is not none %}{{ tc.time_sec | fmt_time_used }}{% else %}—{% endif %}
                 </td>

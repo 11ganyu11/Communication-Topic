@@ -43,6 +43,8 @@ bp_problems = Blueprint("problems", __name__)
 PER_PAGE_OPTIONS = (10, 20, 50)
 DEFAULT_PER_PAGE = 20
 SORT_ORDERS = ("asc", "desc")
+SUBMISSION_MODELS = ("process_io", "cpp_functions")
+HEADER_FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(h|hpp)$")
 
 
 def _parse_per_page() -> int:
@@ -201,6 +203,16 @@ def _load_problem_json(problem_root: Path) -> dict:
         return json.load(f)
 
 
+def _header_source(problem_root: Path, problem_json: dict) -> tuple[str, str]:
+    filename = str(problem_json.get("function_header", {}).get("filename") or "")
+    if not filename:
+        return "", ""
+    path = problem_root / filename
+    if not path.is_file():
+        return filename, ""
+    return filename, path.read_text(encoding="utf-8")
+
+
 def _normalize_samples(samples: list[dict]) -> list[dict]:
     normalized: list[dict] = []
     for sample in samples:
@@ -343,6 +355,9 @@ def _write_problem_files(
     samples: list[dict],
     time_limit: float,
     mem_limit: int,
+    submission_model: str,
+    header_filename: str,
+    header_src: str,
     checker_src: str,
     blocks: list[str],
     prev_json: dict | None = None,
@@ -369,8 +384,17 @@ def _write_problem_files(
         "protocol": prev.get("protocol", {}),
         "testcases": testcases,
     }
-    if prev.get("submission_model"):
-        problem_json["submission_model"] = prev["submission_model"]
+    if submission_model != "process_io":
+        problem_json["submission_model"] = submission_model
+    if submission_model == "cpp_functions" and header_filename and header_src:
+        (problem_root / header_filename).write_text(header_src, encoding="utf-8")
+        problem_json["function_header"] = {"filename": header_filename}
+    else:
+        old_header = prev.get("function_header", {}).get("filename")
+        if old_header:
+            old_path = problem_root / old_header
+            if old_path.is_file():
+                old_path.unlink()
     problem_json["samples"] = samples
 
     (problem_root / "problem.json").write_text(
@@ -414,8 +438,23 @@ def _parse_problem_form() -> tuple[dict, list[str], str | None]:
         "samples": _parse_samples_form(),
         "time_limit": 1.0,
         "memory_limit": 256,
+        "submission_model": (request.form.get("submission_model") or "process_io").strip(),
+        "header_filename": (request.form.get("header_filename") or "").strip(),
+        "header_src": (request.form.get("header_src") or "").strip(),
         "checker_src": (request.form.get("checker_src") or "").strip(),
     }
+    if fields["submission_model"] not in SUBMISSION_MODELS:
+        return fields, [], "提交模式无效"
+    if fields["submission_model"] != "cpp_functions":
+        fields["header_filename"] = ""
+        fields["header_src"] = ""
+    elif fields["header_filename"] or fields["header_src"]:
+        if not fields["header_filename"]:
+            return fields, [], "填写头文件内容时必须填写头文件名"
+        if not HEADER_FILENAME_RE.match(fields["header_filename"]):
+            return fields, [], "头文件名只能使用字母、数字、点、下划线、连字符，并以 .h 或 .hpp 结尾"
+        if not fields["header_src"]:
+            return fields, [], "填写头文件名时必须填写头文件内容"
     time_limit, time_error = _parse_float_field("time_limit", 1.0, "时限")
     if time_error:
         return fields, [], time_error
@@ -672,6 +711,9 @@ def problem_new():
             testcase_count=0,
             testcase_items=[],
             form_samples=[{"input": "", "output": ""}],
+            submission_model_default="process_io",
+            header_filename_default="",
+            header_src_default="",
             checker_src_default="",
         )
 
@@ -713,6 +755,9 @@ def problem_new():
         samples=fields["samples"],
         time_limit=fields["time_limit"],
         mem_limit=fields["memory_limit"],
+        submission_model=fields["submission_model"],
+        header_filename=fields["header_filename"],
+        header_src=fields["header_src"],
         checker_src=fields["checker_src"],
         blocks=zip_blocks,
         prev_json=None,
@@ -760,12 +805,16 @@ def problem_edit(pid: int):
         checker_src = ""
         if (problem_root / "checker.cpp").is_file():
             checker_src = (problem_root / "checker.cpp").read_text(encoding="utf-8")
+        header_filename, header_src = _header_source(problem_root, prev_json)
         return _render_problem_form(
             is_edit=True,
             problem=problem,
             form_action=url_for("problems.problem_edit", pid=pid),
             testcase_count=testcase_count,
             form_samples=problem["samples"] or [{"input": "", "output": ""}],
+            submission_model_default=prev_json.get("submission_model", "process_io"),
+            header_filename_default=header_filename,
+            header_src_default=header_src,
             checker_src_default=checker_src,
         )
 
@@ -804,6 +853,9 @@ def problem_edit(pid: int):
         samples=fields["samples"],
         time_limit=fields["time_limit"],
         mem_limit=fields["memory_limit"],
+        submission_model=fields["submission_model"],
+        header_filename=fields["header_filename"],
+        header_src=fields["header_src"],
         checker_src=fields["checker_src"],
         blocks=blocks,
         prev_json=prev_json,

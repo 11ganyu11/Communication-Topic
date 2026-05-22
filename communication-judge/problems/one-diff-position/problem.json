@@ -3,6 +3,9 @@
   "title": "唯一不同位置",
   "type": "communication",
   "submission_model": "cpp_functions",
+  "function_header": {
+    "filename": "communication.h"
+  },
   "description": "给定长度相等、至多一处不同的 01 串 S、T（1-indexed）。Alice 只知 S，Bob 只知 T。Alice 传整数 X（0≤X<2^20），Bob 返回 P：S=T 时 P=0，否则 P 为唯一差异位置。",
   "limits": {
     "tl_alice_sec": 2.0,
