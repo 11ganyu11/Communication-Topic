@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge_compact as status_badge %}
+{% block title %}首页{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h2 class="page-title">通信题评测平台</h2>
+        <p class="page-intro">
+            通信题是信息学竞赛中需要编写两个或多个程序协同完成任务的题型。每个程序只能获得部分输入信息，
+            它们通过约定好的方式（如读写文件、标准输入输出）交换数据，最终合并信息得出结果。
+        </p>
+    </div>
+    <a class="btn btn-primary" href="{{ url_for('problems.problem_list') }}">进入题库</a>
+</div>
+
+<div class="stats-grid mb-4">
+    <div class="stat-card">
+        <div class="stat-card__value">{{ stats.problems }}</div>
+        <div class="stat-card__label">题目</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ stats.submissions }}</div>
+        <div class="stat-card__label">提交</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-card__value">{{ stats.users }}</div>
+        <div class="stat-card__label">参与者</div>
+    </div>
+    <div class="stat-card stat-card--accent">
+        <div class="stat-card__value">{{ stats.ac_submissions }}</div>
+        <div class="stat-card__label">通过记录</div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-8">
+        <div class="app-card overflow-hidden">
+            <div class="app-card-header d-flex justify-content-between align-items-center">
+                <span>最近提交</span>
+                <a class="btn btn-sm btn-outline-primary"
+                   href="{{ url_for('submissions.submission_list') }}">全部记录</a>
+            </div>
+            {% if recent %}
+            <table class="table table-hover table-clean mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>#</th>
+                        <th>题目</th>
+                        <th>提交者</th>
+                        <th>结果</th>
+                        <th>时间</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for s in recent %}
+                    <tr>
+                        <td>
+                            <a class="fw-semibold"
+                               href="{{ url_for('submissions.submission_detail', sid=s.id) }}">#{{ s.id }}</a>
+                        </td>
+                        <td>
+                            <a class="problem-title-link"
+                               href="{{ url_for('problems.problem_detail', pid=s.problem_id) }}">
+                                {{ s.problem_title }}
+                            </a>
+                        </td>
+                        <td>
+                            <a class="text-muted"
+                               href="{{ url_for('submissions.submission_list', nickname=s.nickname) }}">
+                                {{ s.nickname }}
+                            </a>
+                        </td>
+                        <td>{{ status_badge(s.status) }}</td>
+                        <td class="text-muted small">{{ s.created_at | fmt_time }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% else %}
+            <div class="app-card-body empty-state py-4">
+                <p class="text-muted mb-0">还没有提交，去<a href="{{ url_for('problems.problem_list') }}">题库</a>挑一题试试。</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="app-card">
+            <div class="app-card-header">通过榜</div>
+            <div class="app-card-body">
+                {% if leaderboard %}
+                <ol class="leaderboard-list mb-0">
+                    {% for row in leaderboard %}
+                    <li>
+                        <a href="{{ url_for('submissions.submission_list', nickname=row.nickname) }}">
+                            {{ row.nickname }}
+                        </a>
+                        <span class="leaderboard-list__count">{{ row.ac_count }} 次 AC</span>
+                    </li>
+                    {% endfor %}
+                </ol>
+                {% else %}
+                <p class="text-muted mb-0 small">暂无通过记录。</p>
+                {% endif %}
+            </div>
+        </div>
+        <div class="app-card mt-4">
+            <div class="app-card-header">状态说明</div>
+            <div class="app-card-body status-legend small">
+                <div><span class="verdict verdict-ac">AC</span> 全部测试点通过</div>
+                <div><span class="verdict verdict-wa">WA</span> 答案或交互错误</div>
+                <div><span class="verdict verdict-ce">CE</span> 编译失败</div>
+                <div><span class="verdict verdict-tle">TLE</span> 运行超时</div>
+                <div><span class="verdict verdict-re">RE</span> 运行时错误</div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

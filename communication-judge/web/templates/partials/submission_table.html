@@ -1,0 +1,72 @@
+{# 参数: rows, show_problem=true, show_rejudge=false #}
+<div class="table-responsive">
+    <table class="table table-hover table-clean submission-table mb-0">
+        <thead class="table-light">
+            <tr>
+                <th class="col-sub-id">ID</th>
+                {% if show_problem %}<th>题目</th>{% endif %}
+                <th>提交者</th>
+                <th>结果</th>
+                <th class="col-sub-metric">得分</th>
+                <th class="col-sub-metric">用时</th>
+                <th class="col-sub-metric">内存</th>
+                <th class="col-sub-lang">语言</th>
+                <th class="col-sub-metric">文件大小</th>
+                <th class="col-sub-time">提交时间</th>
+                {% if show_rejudge %}<th class="col-sub-action">操作</th>{% endif %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for s in rows %}
+            <tr>
+                <td>
+                    <a class="fw-semibold" href="{{ url_for('submissions.submission_detail', sid=s.id) }}">
+                        {{ s.id }}
+                    </a>
+                </td>
+                {% if show_problem %}
+                <td>
+                    <a class="problem-title-link"
+                       href="{{ url_for('problems.problem_detail', pid=s.problem_id) }}">
+                        {{ s.problem_title }}
+                    </a>
+                </td>
+                {% endif %}
+                <td>
+                    <a class="text-muted"
+                       href="{{ url_for('submissions.submission_list', nickname=s.nickname) }}">
+                        {{ s.nickname }}
+                    </a>
+                </td>
+                <td>
+                    <a class="verdict-link"
+                       href="{{ url_for('submissions.submission_detail', sid=s.id) }}">
+                        {{ status_badge(s.status) }}
+                    </a>
+                </td>
+                <td class="fw-semibold">{{ s.disp_score }}</td>
+                <td class="text-muted small">{{ s.disp_time_used }}</td>
+                <td class="text-muted small">{{ s.disp_memory }}</td>
+                <td>{{ s.disp_language }}</td>
+                <td class="text-muted small">{{ s.disp_file_size }}</td>
+                <td class="text-muted small">{{ s.created_at | fmt_time }}</td>
+                {% if show_rejudge %}
+                <td>
+                    {% if s.can_rejudge %}
+                    <form method="post"
+                          action="{{ url_for('submissions.rejudge', sid=s.id) }}"
+                          class="mb-0 d-inline"
+                          data-judging-form data-judging-text="正在重新评测"
+                          onsubmit="return confirm('使用当前源码重新评测 #{{ s.id }}？');">
+                        <button type="submit" class="btn btn-sm btn-outline-warning" data-judging-button>重测</button>
+                    </form>
+                    {% else %}
+                    <span class="text-muted small">—</span>
+                    {% endif %}
+                </td>
+                {% endif %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

@@ -1,0 +1,25 @@
+{
+    "name": "min-of-two",
+    "title": "两数最小值",
+    "type": "communication",
+    "description": "Alice 知道 a、b，用 1 个 bit 告诉 Bob「最小值是 a 还是 b」，Bob 输出 MIN 值。",
+    "limits": {
+        "tl_alice_sec": 1.0,
+        "tl_bob_sec": 1.0,
+        "tl_manager_sec": 5.0,
+        "ml_alice_mb": 512,
+        "ml_bob_mb": 512,
+        "ml_manager_mb": 256
+    },
+    "protocol": {
+        "alice_input": "首行: a b",
+        "bob_input": "首行: a b max_bits",
+        "alice_to_bob": "BIT 0（min=a）或 BIT 1（min=b），然后 DONE",
+        "bob_output": "MIN x"
+    },
+    "testcases": [
+        { "input": "testdata/1.in", "score": 34 },
+        { "input": "testdata/2.in", "score": 33 },
+        { "input": "testdata/3.in", "score": 33 }
+    ]
+}

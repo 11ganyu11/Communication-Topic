@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge_compact as status_badge %}
+{% block title %}{{ problem.title }} - 题目详情{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+            <a href="{{ url_for('problems.problem_list') }}">题目</a>
+        </li>
+        <li class="breadcrumb-item active">{{ problem.title }}</li>
+    </ol>
+</nav>
+
+<div class="page-header">
+    <div>
+        <h2 class="page-title">{{ problem.title }}</h2>
+        <div class="page-subtitle d-flex flex-wrap gap-2">
+            <span class="meta-pill">#{{ problem.display_no }}</span>
+            <span class="meta-pill ac-stat-pill">
+                通过 <span class="ac-stat__ac">{{ problem.ac_users }}</span>
+                <span class="ac-stat__sep">/</span>
+                <span class="ac-stat__total">{{ problem.submit_users }}</span>
+            </span>
+            <span class="meta-pill">时限 {{ "%.1f"|format(problem.time_limit) }}s</span>
+            <span class="meta-pill muted-pill">内存&nbsp;{{ problem.memory_limit }}MB</span>
+        </div>
+    </div>
+    <div class="page-actions page-actions--split">
+        <div class="page-actions__group">
+            <a class="btn btn-success"
+               href="{{ url_for('submissions.submit', pid=problem.id) }}">
+                提交
+            </a>
+        </div>
+        {% if is_admin %}
+        <div class="page-actions__group">
+            <a class="btn btn-outline-secondary"
+               href="{{ url_for('problems.problem_edit', pid=problem.id) }}">编辑题目</a>
+            <a class="btn btn-outline-secondary"
+               href="{{ url_for('problems.problem_testcases', pid=problem.id) }}">管理测试点</a>
+            <button type="button" class="btn btn-outline-danger"
+                    data-bs-toggle="modal" data-bs-target="#deleteProblemModal">
+                删除题目
+            </button>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="app-card mb-4">
+    <div class="app-card-header">题面</div>
+    <div class="app-card-body">
+        <div class="markdown-body">{{ problem.statement | md }}</div>
+    </div>
+</div>
+
+{% if problem.samples %}
+<div class="app-card mb-4">
+    <div class="app-card-header">样例</div>
+    <div class="app-card-body">
+        {% for sample in problem.samples %}
+        {% set sample_no = loop.index %}
+        {% if problem.samples|length > 1 %}
+        <h6 class="mb-2">样例 #{{ sample_no }}</h6>
+        {% endif %}
+        <div class="sample-grid">
+            <div class="sample-panel">
+                <div class="sample-panel__title d-flex justify-content-between align-items-center">
+                    <span>样例输入</span>
+                    {% if sample.input %}
+                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                            data-copy-target="#sample-input-text-{{ sample_no }}">复制</button>
+                    {% endif %}
+                </div>
+                <pre class="mb-0" id="sample-input-text-{{ sample_no }}"><code>{{ sample.input }}</code></pre>
+            </div>
+            <div class="sample-panel">
+                <div class="sample-panel__title d-flex justify-content-between align-items-center">
+                    <span>样例输出</span>
+                    {% if sample.output %}
+                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                            data-copy-target="#sample-output-text-{{ sample_no }}">复制</button>
+                    {% endif %}
+                </div>
+                <pre class="mb-0" id="sample-output-text-{{ sample_no }}"><code>{{ sample.output }}</code></pre>
+            </div>
+        </div>
+        {% if not loop.last %}<hr class="my-3">{% endif %}
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<div class="app-card mb-4 overflow-hidden">
+    <div class="app-card-header d-flex justify-content-between align-items-center">
+        <span>本题提交</span>
+        <a class="btn btn-sm btn-outline-primary"
+           href="{{ url_for('submissions.submission_list', problem_id=problem.id) }}">全部记录</a>
+    </div>
+    {% if recent_submissions %}
+    {% with rows=recent_submissions, show_problem=false, show_rejudge=true %}
+    {% include "partials/submission_table.html" %}
+    {% endwith %}
+    {% else %}
+    <div class="app-card-body text-muted small">暂无提交，来做第一个挑战者吧。</div>
+    {% endif %}
+</div>
+
+{% if is_admin %}
+<div class="modal fade" id="deleteProblemModal" tabindex="-1"
+     aria-labelledby="deleteProblemModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header border-danger">
+                <h5 class="modal-title text-danger" id="deleteProblemModalLabel">确认删除题目</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"
+                        aria-label="关闭"></button>
+            </div>
+            <form method="post"
+                  action="{{ url_for('problems.problem_delete', pid=problem.id) }}">
+                <div class="modal-body">
+                    <p class="mb-2">
+                        你即将删除题目 <strong>「{{ problem.title }}」</strong>（#{{ problem.display_no }}）。
+                    </p>
+                    <p class="text-danger mb-3">
+                        此操作<strong>不可恢复</strong>，将同时删除：
+                    </p>
+                    <ul class="text-muted small mb-3">
+                        <li>题面、样例与题目目录（checker、测试点等）</li>
+                        <li>本题全部提交记录与上传的源码文件</li>
+                    </ul>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="deleteConfirmCheck"
+                               onchange="document.getElementById('deleteConfirmBtn').disabled = !this.checked">
+                        <label class="form-check-label" for="deleteConfirmCheck">
+                            我已了解后果，确认删除该题目
+                        </label>
+                    </div>
+                    <input type="hidden" name="confirm" value="yes">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary"
+                            data-bs-dismiss="modal">取消</button>
+                    <button type="submit" class="btn btn-danger" id="deleteConfirmBtn" disabled>
+                        确认删除
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

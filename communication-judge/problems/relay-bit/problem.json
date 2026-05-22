@@ -1,0 +1,24 @@
+{
+    "name": "relay-bit",
+    "title": "传递 1 个比特",
+    "type": "communication",
+    "description": "Alice 知道秘密比特 s∈{0,1}，必须在 1 个 bit 内传给 Bob，Bob 输出还原结果。",
+    "limits": {
+        "tl_alice_sec": 1.0,
+        "tl_bob_sec": 1.0,
+        "tl_manager_sec": 5.0,
+        "ml_alice_mb": 512,
+        "ml_bob_mb": 512,
+        "ml_manager_mb": 256
+    },
+    "protocol": {
+        "alice_input": "首行: s",
+        "bob_input": "首行: max_bits",
+        "alice_to_bob": "BIT 0 / BIT 1，然后 DONE",
+        "bob_output": "ANSWER s"
+    },
+    "testcases": [
+        { "input": "testdata/1.in", "score": 50 },
+        { "input": "testdata/2.in", "score": 50 }
+    ]
+}

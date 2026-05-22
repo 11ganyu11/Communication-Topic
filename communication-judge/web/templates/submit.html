@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge_compact as status_badge %}
+{% block title %}提交 - {{ problem.title }}{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+            <a href="{{ url_for('problems.problem_list') }}">题目</a>
+        </li>
+        <li class="breadcrumb-item">
+            <a href="{{ url_for('problems.problem_detail', pid=problem.id) }}">
+                {{ problem.title }}
+            </a>
+        </li>
+        <li class="breadcrumb-item active">提交</li>
+    </ol>
+</nav>
+
+<div class="page-header">
+    <div>
+        <h2 class="page-title">提交代码</h2>
+        <div class="page-subtitle">{{ problem.title }}</div>
+    </div>
+</div>
+
+<div class="hint-box mb-4">
+    {% if submission_model == 'cpp_functions' %}
+    <strong>本题是洛谷风格通信题：</strong>
+    只提交一份 C++ 源码，里面同时实现
+    <code>int Alice(std::string S);</code> 和
+    <code>int Bob(std::string T, int X);</code>。
+    <strong>不要写 main，不要读写标准输入输出。</strong>
+    {% else %}
+    <strong>提示：</strong> 只提交一份源码，同时实现 Alice 和 Bob 两端逻辑。
+    系统会把同一份源码分别作为 Alice、Bob 编译运行。
+    程序可根据运行文件名中的 <code>alice</code> / <code>bob</code> 判断当前角色。
+    {% endif %}
+</div>
+
+<form class="app-card app-card-body" method="post" enctype="multipart/form-data"
+      action="{{ url_for('submissions.submit', pid=problem.id) }}"
+      data-judging-form data-judging-text="正在评测">
+
+    <div class="mb-3">
+        <label class="form-label">昵称 <span class="text-danger">*</span></label>
+        <input type="text" name="nickname" class="form-control" required maxlength="32"
+               value="{{ default_nickname or '' }}"
+               placeholder="任意昵称，用于区分提交者（会记住上次填写）">
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">源码文件</label>
+        <input type="file" name="communication" class="form-control"
+               accept="{% if submission_model == 'cpp_functions' %}.cpp,.cc,.cxx{% else %}.cpp,.cc,.cxx,.c,.py{% endif %}">
+        <div class="form-text">
+            {% if submission_model == 'cpp_functions' %}
+            文件内同时包含 <code>Alice</code> 和 <code>Bob</code> 两个函数。
+            {% else %}
+            文件内同时包含 Alice 和 Bob 两端逻辑；支持 <code>.cpp / .cc / .cxx / .c / .py / .java</code>。
+            {% endif %}
+            也可以不上传文件，直接在下方粘贴代码提交。
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <label class="form-label mb-0">代码提交</label>
+            <div class="d-flex align-items-center gap-2">
+                <span class="text-muted small">语言</span>
+                <select name="source_ext" class="form-select form-select-sm source-ext-select">
+                    {% if submission_model == 'cpp_functions' %}
+                    {% for ext in ['cpp', 'cc', 'cxx'] %}
+                    <option value="{{ ext }}" {% if form and form.source_ext == ext %}selected{% endif %}>{{ ext }}</option>
+                    {% endfor %}
+                    {% else %}
+                    {% for ext in ['cpp', 'cc', 'cxx', 'c', 'py', 'java'] %}
+                    <option value="{{ ext }}" {% if form and form.source_ext == ext %}selected{% endif %}>{{ ext }}</option>
+                    {% endfor %}
+                    {% endif %}
+                </select>
+            </div>
+        </div>
+        <textarea name="source_code" class="form-control font-monospace source-code-textarea"
+                  rows="14" spellcheck="false"
+                  placeholder="在这里输入源码；也可以选择上方上传源码文件。">{{ (form.source_code if form else '') or '' }}</textarea>
+        <div class="form-text">
+            上传文件和代码输入二选一即可；如果同时填写，会优先使用上传的文件。
+            Java 代码请使用 <code>public class Communication</code>。
+        </div>
+    </div>
+
+    <div class="d-flex align-items-center gap-3">
+        <button type="submit" class="btn btn-primary px-4" data-judging-button>
+            提交并评测
+        </button>
+        <small class="text-muted">提交后会跳转到结果页，评测中会自动刷新。</small>
+    </div>
+</form>
+
+{% if recent_submissions %}
+<div class="app-card overflow-hidden mt-4">
+    <div class="app-card-header d-flex justify-content-between align-items-center">
+        <span>本题提交记录</span>
+        <a class="btn btn-sm btn-outline-primary"
+           href="{{ url_for('submissions.submission_list', problem_id=problem.id) }}">全部记录</a>
+    </div>
+    {% with rows=recent_submissions, show_problem=false %}
+    {% include "partials/submission_table.html" %}
+    {% endwith %}
+</div>
+{% endif %}
+{% endblock %}

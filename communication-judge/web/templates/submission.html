@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge_compact as status_badge %}
+{% block title %}提交 #{{ sub.id }} - {{ sub.problem_title }}{% endblock %}
+{% block head_extra %}
+{% if sub.status in ('PENDING', 'JUDGING') %}
+<meta http-equiv="refresh" content="2">
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+            <a href="{{ url_for('submissions.submission_list') }}">提交记录</a>
+        </li>
+        <li class="breadcrumb-item active">#{{ sub.id }}</li>
+    </ol>
+</nav>
+
+<div class="status-hero mb-4 status-hero--{{ sub.status | lower }}">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+        <div>
+            <div class="text-muted small mb-1">提交 #{{ sub.id }}</div>
+            <h2 class="mb-2">
+                <a class="problem-title-link" href="{{ url_for('problems.problem_detail', pid=sub.problem_id) }}">
+                    {{ sub.problem_title }}
+                </a>
+            </h2>
+            <div class="d-flex align-items-center flex-wrap gap-2">
+                {{ status_badge(sub.status) }}
+                <span class="fw-bold">{{ "%.2f"|format(sub.display_score) }} 分</span>
+            </div>
+            {% if result_message %}
+            <p class="result-hint mb-0 mt-2">{{ result_message }}</p>
+            {% endif %}
+            {% if sub.status in ('PENDING', 'JUDGING') %}
+            <div class="judging-inline-hint mt-3">
+                <span class="judging-button-spinner" aria-hidden="true"></span>
+                正在评测，页面会自动刷新。
+            </div>
+            {% endif %}
+        </div>
+        <div class="page-actions">
+            {% if can_rejudge %}
+            <form method="post"
+                  action="{{ url_for('submissions.rejudge', sid=sub.id) }}"
+                  class="mb-0"
+                  data-judging-form data-judging-text="正在重新评测"
+                  onsubmit="return confirm('将使用当前保存的源码重新评测，可能需要数秒。确定重测吗？');">
+                <button type="submit" class="btn btn-warning" data-judging-button>重新评测</button>
+            </form>
+            {% endif %}
+            <a class="btn btn-success"
+               href="{{ url_for('submissions.submit', pid=sub.problem_id) }}">再次提交</a>
+            <a class="btn btn-outline-primary"
+               href="{{ url_for('problems.problem_detail', pid=sub.problem_id) }}">返回题目</a>
+        </div>
+    </div>
+</div>
+
+{% if testcases %}
+<div class="app-card mb-4 overflow-hidden">
+    <div class="app-card-header">测试点</div>
+    <table class="table table-clean mb-0 testcase-table">
+        <thead class="table-light">
+            <tr>
+                <th>#</th>
+                <th>输入文件</th>
+                <th>结果</th>
+                <th>得分</th>
+                <th>用时</th>
+                <th>内存</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for tc in testcases %}
+            <tr class="{% if tc.status == 'AC' %}tc-row--ac{% elif tc.status %}tc-row--fail{% endif %}">
+                <td>{{ tc.index }}</td>
+                <td class="text-muted small">{{ tc.input }}</td>
+                <td>
+                    {% if tc.status %}
+                    <span class="verdict verdict-{{ tc.status | lower }}">{{ tc.status }}</span>
+                    {% else %}—{% endif %}
+                </td>
+                <td>{{ "%.2f"|format(tc.score) }}</td>
+                <td class="text-muted small">
+                    {% if tc.time_sec is defined and tc.time_sec is not none %}{{ tc.time_sec | fmt_time_used }}{% else %}—{% endif %}
+                </td>
+                <td class="text-muted small">
+                    {% if tc.memory_kb is defined and tc.memory_kb is not none %}{{ tc.memory_kb | fmt_memory }}{% else %}—{% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+<div class="app-card mb-4">
+    <div class="app-card-header">提交信息</div>
+    <div class="app-card-body">
+        <div class="row g-3">
+            <div class="col-md-4">
+                <div class="text-muted small">提交者</div>
+                <div class="fw-semibold">{{ sub.nickname }}</div>
+            </div>
+            <div class="col-md-4">
+                <div class="text-muted small">提交时间</div>
+                <div>{{ sub.created_at | fmt_time }}</div>
+            </div>
+            <div class="col-md-4">
+                <div class="text-muted small">判定时间</div>
+                <div>{{ sub.judged_at | fmt_time }}</div>
+            </div>
+            <div class="col-md-3">
+                <div class="text-muted small">语言</div>
+                <div>{{ sub_disp.disp_language }}</div>
+            </div>
+            <div class="col-md-3">
+                <div class="text-muted small">文件大小</div>
+                <div>{{ sub_disp.disp_file_size }}</div>
+            </div>
+            <div class="col-md-3">
+                <div class="text-muted small">用时</div>
+                <div>{{ sub_disp.disp_time_used }}</div>
+            </div>
+            <div class="col-md-3">
+                <div class="text-muted small">内存</div>
+                <div>{{ sub_disp.disp_memory }}</div>
+            </div>
+            {% if is_admin and sub.detail %}
+            <div class="col-12">
+                <div class="text-muted small mb-1">评测详情（管理员）</div>
+                <pre class="detail-pre mb-0">{{ sub.detail }}</pre>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<ul class="nav nav-tabs" role="tablist">
+    <li class="nav-item">
+        <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-code">
+            {% if same_source %}提交源码{% else %}Alice 源码{% endif %}
+        </button>
+    </li>
+    {% if not same_source %}
+    <li class="nav-item">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-bob">Bob 源码</button>
+    </li>
+    {% endif %}
+    {% if show_raw_log %}
+    <li class="nav-item">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-raw">评测器日志</button>
+    </li>
+    {% endif %}
+</ul>
+<div class="tab-content app-card border-top-0 p-3">
+    <div class="tab-pane fade show active" id="tab-code">
+        <pre class="mb-0 code-panel"><code>{{ alice_code }}</code></pre>
+    </div>
+    {% if not same_source %}
+    <div class="tab-pane fade" id="tab-bob">
+        <pre class="mb-0 code-panel"><code>{{ bob_code }}</code></pre>
+    </div>
+    {% endif %}
+    {% if show_raw_log %}
+    <div class="tab-pane fade" id="tab-raw">
+        <pre class="mb-0 log-panel">{{ sub.raw_output or '(空)' }}</pre>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

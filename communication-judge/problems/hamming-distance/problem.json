@@ -1,0 +1,25 @@
+{
+  "name": "hamming-distance",
+  "title": "两串汉明距离",
+  "type": "communication",
+  "description": "Alice 持有 01 串 a，Bob 持有 01 串 b（同长 n≤32）。Bob 输出两串汉明距离；不知 a，须通过 Alice 的 BIT 通信获取信息。",
+  "limits": {
+    "tl_alice_sec": 1.0,
+    "tl_bob_sec": 1.0,
+    "tl_manager_sec": 5.0,
+    "ml_alice_mb": 512,
+    "ml_bob_mb": 512,
+    "ml_manager_mb": 256
+  },
+  "protocol": {
+    "alice_input": "n a",
+    "bob_input": "n b max_bits",
+    "alice_to_bob": "若干行 BIT 0/1，最后 DONE",
+    "bob_output": "DIST d"
+  },
+  "testcases": [
+    { "input": "testdata/1.in", "score": 34 },
+    { "input": "testdata/2.in", "score": 33 },
+    { "input": "testdata/3.in", "score": 33 }
+  ]
+}

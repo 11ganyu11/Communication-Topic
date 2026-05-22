@@ -1,0 +1,25 @@
+{
+  "name": "threshold-sum",
+  "title": "阈值求和判断",
+  "type": "communication",
+  "description": "Alice 知 x，Bob 知 y 与阈值 T（0≤x,y≤max_value）。Bob 判断 x+y≥T 是否成立，输出 GE 1 或 GE 0；Alice 以 BIT 流传递 x。",
+  "limits": {
+    "tl_alice_sec": 1.0,
+    "tl_bob_sec": 1.0,
+    "tl_manager_sec": 5.0,
+    "ml_alice_mb": 512,
+    "ml_bob_mb": 512,
+    "ml_manager_mb": 256
+  },
+  "protocol": {
+    "alice_input": "max_value x",
+    "bob_input": "max_value y threshold max_bits",
+    "alice_to_bob": "x 的二进制 BIT 流，最后 DONE",
+    "bob_output": "GE 0/1"
+  },
+  "testcases": [
+    { "input": "testdata/1.in", "score": 34 },
+    { "input": "testdata/2.in", "score": 33 },
+    { "input": "testdata/3.in", "score": 33 }
+  ]
+}

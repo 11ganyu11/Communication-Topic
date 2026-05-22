@@ -1,0 +1,8 @@
+{% macro status_badge(status) %}
+    <span class="verdict verdict-{{ status | lower }}">{{ status }}</span>
+    <span class="verdict-hint text-muted">{{ status | status_label }}</span>
+{% endmacro %}
+
+{% macro status_badge_compact(status) %}
+    <span class="verdict verdict-{{ status | lower }}">{{ status }}</span>
+{% endmacro %}

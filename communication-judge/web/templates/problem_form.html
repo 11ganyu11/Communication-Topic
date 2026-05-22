@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}{{ '编辑题目' if is_edit else '录入新题' }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h2 class="page-title">{{ '编辑题目' if is_edit else '录入新通信题' }}</h2>
+        <div class="page-subtitle">
+            {% if is_edit %}
+            修改题面、样例、checker 或测试点。
+            {% else %}
+            填写题面、checker 和测试数据，系统会自动生成题目目录。
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<form class="app-card app-card-body" method="post" enctype="multipart/form-data"
+      action="{{ form_action }}">
+    <div class="mb-3">
+        <label class="form-label">题目标题 <span class="text-danger">*</span></label>
+        <input type="text" name="title" class="form-control" required
+               value="{{ (form.title if form else problem.title if problem else '') or '' }}"
+               placeholder="例如：猜数字">
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">题面（Markdown） <span class="text-danger">*</span></label>
+        <textarea name="statement" class="form-control" rows="8" required
+                  placeholder="题面建议用五个 ## 标题：题目背景、题目描述、输入格式、输出格式、说明">{{ (form.statement if form else problem.statement if problem else '') or '' }}</textarea>
+    </div>
+
+    <div class="mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <label class="form-label mb-0">样例</label>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-add-sample>添加样例</button>
+        </div>
+        <div data-sample-list>
+            {% for sample in form_samples %}
+            <div class="sample-edit-item border rounded p-3 mb-3" data-sample-item>
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="fw-semibold">样例 #{{ loop.index }}</span>
+                    <button type="button" class="btn btn-sm btn-outline-danger" data-remove-sample>删除</button>
+                </div>
+                <div class="row">
+                    <div class="col-md-6 mb-3 mb-md-0">
+                        <label class="form-label small text-muted">样例输入</label>
+                        <textarea name="sample_input[]" class="form-control font-monospace" rows="6"
+                                  data-sync-height="problem-sample-{{ loop.index }}"
+                                  placeholder="样例输入内容">{{ sample.input }}</textarea>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small text-muted">样例输出</label>
+                        <textarea name="sample_output[]" class="form-control font-monospace" rows="6"
+                                  data-sync-height="problem-sample-{{ loop.index }}"
+                                  placeholder="样例输出内容">{{ sample.output }}</textarea>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-md-6 mb-3">
+            <label class="form-label">时限（秒）</label>
+            <input type="number" step="0.1" min="0.1" max="10" name="time_limit"
+                   class="form-control"
+                   value="{{ (form.time_limit if form else problem.time_limit if problem else 1.0) or 1.0 }}">
+        </div>
+        <div class="col-md-6 mb-3">
+            <label class="form-label">内存（MB）</label>
+            <input type="number" step="1" min="32" max="1024" name="memory_limit"
+                   class="form-control"
+                   value="{{ (form.memory_limit if form else problem.memory_limit if problem else 256) or 256 }}">
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">
+            checker.cpp 源代码 <span class="text-danger">*</span>
+        </label>
+        <textarea name="checker_src" class="form-control font-monospace" rows="12" required>{{ (form.checker_src if form else checker_src_default|default('')) or '' }}</textarea>
+    </div>
+
+    {% if is_edit %}
+    <div class="mb-3">
+        <label class="form-label">测试点</label>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="text-muted small">当前共有 <strong>{{ testcase_count }}</strong> 个测试点。</span>
+            <a class="btn btn-sm btn-outline-primary"
+               href="{{ url_for('problems.problem_testcases', pid=problem.id) }}">管理测试点</a>
+        </div>
+        <div class="form-text">测试点的添加、删除和清空在单独页面操作，避免保存题面时误覆盖测试数据。</div>
+    </div>
+    {% else %}
+    <div class="mb-3">
+        <label class="form-label">测试点压缩包 <span class="text-danger">*</span></label>
+        <input type="file" name="testdata_zip" class="form-control" accept=".zip"
+               required>
+        <div class="form-text">
+            只支持 <code>.zip</code>，包内每个文本文件为一个测试点，按文件名排序导入。
+            目录结构会被忽略。
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="page-actions pt-2">
+        <button type="submit" class="btn btn-primary px-4">
+            {{ '保存修改' if is_edit else '提交录入' }}
+        </button>
+        {% if is_edit %}
+        <a class="btn btn-outline-secondary"
+           href="{{ url_for('problems.problem_detail', pid=problem.id) }}">取消</a>
+        {% else %}
+        <a class="btn btn-outline-secondary"
+           href="{{ url_for('problems.problem_list') }}">取消</a>
+        {% endif %}
+    </div>
+</form>
+{% endblock %}

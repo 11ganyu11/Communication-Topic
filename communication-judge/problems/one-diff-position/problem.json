@@ -1,0 +1,26 @@
+{
+  "name": "one-diff-position",
+  "title": "唯一不同位置",
+  "type": "communication",
+  "submission_model": "cpp_functions",
+  "description": "给定长度相等、至多一处不同的 01 串 S、T（1-indexed）。Alice 只知 S，Bob 只知 T。Alice 传整数 X（0≤X<2^20），Bob 返回 P：S=T 时 P=0，否则 P 为唯一差异位置。",
+  "limits": {
+    "tl_alice_sec": 2.0,
+    "tl_bob_sec": 2.0,
+    "tl_manager_sec": 6.0,
+    "ml_alice_mb": 512,
+    "ml_bob_mb": 512,
+    "ml_manager_mb": 256
+  },
+  "protocol": {
+    "submission": "只支持 C++。Alice 代码实现 int Alice(std::string S); Bob 代码实现 int Bob(std::string T, int X); 不要写 main。",
+    "alice_return": "X must satisfy 0 <= X < 2^20",
+    "bob_return": "P must satisfy 0 <= P <= N; P=0 means S==T; otherwise P is 1-indexed different position"
+  },
+  "testcases": [
+    { "input": "testdata/1.in", "score": 25 },
+    { "input": "testdata/2.in", "score": 25 },
+    { "input": "testdata/3.in", "score": 25 },
+    { "input": "testdata/4.in", "score": 25 }
+  ]
+}
