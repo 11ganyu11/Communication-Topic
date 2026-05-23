@@ -50,7 +50,7 @@ def _make_app(tmp: Path, *, start_workers: bool = False):
 def _seed_problem_and_sub(conn: sqlite3.Connection) -> int:
     conn.execute(
         "INSERT INTO problems (title, statement, problem_dir) VALUES (?, ?, ?)",
-        ("t", "s", "guess-number"),
+        ("t", "s", "private-index"),
     )
     pid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
     conn.execute(

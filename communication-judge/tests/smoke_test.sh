@@ -6,13 +6,13 @@
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-PROBLEM="$ROOT/problems/guess-number"
+PROBLEM="$ROOT/problems/private-index"
 SAMPLES="$PROBLEM/samples"
 
 # 先确保 judge 已编译
 make -C "$ROOT/manager" >/dev/null
 
-SOURCES=( "$SAMPLES/communication.cpp" "$SAMPLES/communication.py" "$SAMPLES/Communication.java" )
+SOURCES=( "$SAMPLES/communication.cpp" )
 
 total=0
 pass=0
@@ -32,7 +32,7 @@ run_case() {
     fi
 }
 
-# 1. 合并版单文件样例，应全部 AC
+# 1. 合并版单文件样例，应 AC
 for src in "${SOURCES[@]}"; do
     label="merged sample: $(basename "$src")"
     run_case "$label" "$src" "$src" "AC"
@@ -44,11 +44,11 @@ cat > "$WRONG_BOB" <<'EOF'
 #include <iostream>
 #include <string>
 int main() {
-    long long N; int max_bits;
-    std::cin >> N >> max_bits; std::cin.ignore();
+    int n, k, max_bits;
+    std::cin >> n >> k >> max_bits; std::cin.ignore();
     std::string line;
     while (std::getline(std::cin, line)) if (line == "DONE") break;
-    std::cout << "GUESS 999999999\n" << std::flush;
+    std::cout << "ANSWER 0\n" << std::flush;
 }
 EOF
 run_case "wrong-answer-bob" "$SAMPLES/communication.cpp" "$WRONG_BOB" "WA"
@@ -59,8 +59,8 @@ BAD_ALICE=$(mktemp --suffix=.cpp)
 cat > "$BAD_ALICE" <<'EOF'
 #include <iostream>
 int main() {
-    long long N, x;
-    std::cin >> N >> x;
+    int n; std::string s;
+    std::cin >> n >> s;
     std::cout << "HELLO\n" << std::flush;
 }
 EOF
@@ -72,8 +72,8 @@ RE_ALICE=$(mktemp --suffix=.cpp)
 cat > "$RE_ALICE" <<'EOF'
 #include <iostream>
 int main() {
-    long long N, x;
-    std::cin >> N >> x;
+    int n; std::string s;
+    std::cin >> n >> s;
     int* p = nullptr; *p = 42;   // 主动段错误
 }
 EOF
@@ -89,7 +89,7 @@ import time
 input()
 time.sleep(10)
 EOF
-run_case "protocol-timeout-alice" "$NO_OUTPUT_ALICE" "$SAMPLES/communication.py" "WA"
+run_case "protocol-timeout-alice" "$NO_OUTPUT_ALICE" "$SAMPLES/communication.cpp" "WA"
 rm -f "$NO_OUTPUT_ALICE"
 
 # 6. 故意错误：Alice 忙等吃 CPU，应该 TLE。
@@ -99,7 +99,7 @@ cat > "$BUSY_ALICE" <<'EOF'
 while True:
     pass
 EOF
-run_case "cpu-timeout-alice" "$BUSY_ALICE" "$SAMPLES/communication.py" "TLE"
+run_case "cpu-timeout-alice" "$BUSY_ALICE" "$SAMPLES/communication.cpp" "TLE"
 rm -f "$BUSY_ALICE"
 
 echo

@@ -38,7 +38,7 @@ communication-judge/
 │   ├── protocol.hpp           # checker 编写辅助库
 │   └── Makefile
 ├── problems/
-│   └── guess-number/
+│   └── private-index/
 │       ├── problem.json       # 题目元数据、协议、限制、测试点
 │       ├── checker.cpp        # Manager / checker
 │       ├── testdata/*.in      # 测试输入
@@ -207,6 +207,16 @@ docker run --rm cj-judge smoke
 - `checker.cpp`：Manager 程序，负责与 Alice/Bob 通信并输出 verdict。
 - `testdata/*.in`：交互测试输入。
 
+仓库内置例题只保留具有信息不对称的通信任务：
+
+- `private-index`：Bob 查询 Alice 私有 01 串中的一位。
+- `hamming-distance`：Bob 根据双方私有 01 串计算汉明距离。
+- `set-intersection`：Bob 根据双方私有集合计算交集大小。
+- `threshold-sum`：Bob 根据自己的数值与阈值判断 `x + y >= T`。
+- `one-diff-position`：函数式通信题，Alice 用一个整数帮助 Bob 找到唯一不同位置。
+
+原来只用于演示评测器、直接传递答案或协议过于空泛的弱例题已移除。
+
 出题人编写 checker 时建议先阅读 [通信题 checker 编写要求手册](docs/CHECKER_GUIDE.md)。新题可直接使用 `manager/checkerlib.hpp` 提供的输入解析、消息转发、答案解析和判定辅助函数。
 
 管理员录题后可进入题目详情页的「checker 自测」：
@@ -221,14 +231,14 @@ docker run --rm cj-judge smoke
 
 ```json
 {
-  "name": "guess-number",
-  "title": "猜数字",
+  "name": "private-index",
+  "title": "私有下标查询",
   "type": "communication",
   "submission_model": "process_io",
   "protocol": {
     "mode": "line_text",
-    "description": "Alice 发送二进制位，Bob 输出猜测值",
-    "communication_format": "BIT 0 / BIT 1 / DONE，每条消息后必须 flush"
+    "description": "Alice 持有 01 串，Bob 持有私有下标",
+    "communication_format": "Alice 发送 BIT 0 / BIT 1，最后 DONE；Bob 输出 ANSWER 0/1"
   },
   "limits": {
     "tl_alice_sec": 1.0,
@@ -305,9 +315,9 @@ uint32 little-endian length + payload
 ```bash
 ./scripts/run.sh --json <<'EOF'
 {
-  "problem_dir": "problems/guess-number",
-  "alice_src": "problems/guess-number/samples/communication.cpp",
-  "bob_src": "problems/guess-number/samples/communication.cpp",
+  "problem_dir": "problems/private-index",
+  "alice_src": "problems/private-index/samples/communication.cpp",
+  "bob_src": "problems/private-index/samples/communication.cpp",
   "test_index": null,
   "sandbox": true
 }

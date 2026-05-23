@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS problems (
     protocol_doc TEXT    NOT NULL DEFAULT '', -- 保留字段，题面已含全部说明
     tags          TEXT    NOT NULL DEFAULT '', -- 逗号分隔的题目标签
     visibility    TEXT    NOT NULL DEFAULT 'published', -- draft / published / hidden
-    problem_dir  TEXT    NOT NULL UNIQUE,     -- 物理目录名，如 "guess-number"
+    problem_dir  TEXT    NOT NULL UNIQUE,     -- 物理目录名，如 "private-index"
     time_limit   REAL    NOT NULL DEFAULT 1.0,
     memory_limit INTEGER NOT NULL DEFAULT 256,
     created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP

@@ -14,9 +14,9 @@ case "$CMD" in
         ;;
     sample)
         exec /opt/cj/scripts/run.sh \
-            /opt/cj/problems/guess-number \
-            /opt/cj/problems/guess-number/samples/communication.cpp \
-            /opt/cj/problems/guess-number/samples/communication.cpp
+            /opt/cj/problems/private-index \
+            /opt/cj/problems/private-index/samples/communication.cpp \
+            /opt/cj/problems/private-index/samples/communication.cpp
         ;;
     bash|sh)
         exec "$CMD"

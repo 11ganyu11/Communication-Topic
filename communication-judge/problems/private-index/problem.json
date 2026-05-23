@@ -3,7 +3,7 @@
   "title": "私有下标查询",
   "type": "communication",
   "submission_model": "process_io",
-  "description": "Alice 持有 01 串 s，Bob 只知道下标 k（0-indexed）。Alice 通过 BIT 通信让 Bob 输出 s[k]；通信量至多 n 条 BIT + DONE。",
+  "description": "## 题目背景\n\nAlice 持有一个 01 串 `s`。Bob 只知道一个下标 `k`，他看不到 `s` 的内容。\n\n两人只能通过评测器允许的通信协议交换信息。Bob 需要在通信结束后回答 `s[k]`。\n\n## 题目描述\n\n给定长度为 `n` 的 01 串 `s` 和下标 `k`。Alice 只知道 `s`，Bob 只知道 `k`。请设计 Alice 与 Bob 的通信策略，使 Bob 输出 `s[k]`。\n\n## 输入格式\n\n本题为通信题，选手提交同一份源码，评测器会分别以 Alice / Bob 身份运行。\n\nAlice 初始读入一行：\n\n```text\nn s\n```\n\nBob 初始读入一行：\n\n```text\nn k max_bits\n```\n\n随后 Bob 会继续读取由 Alice 经评测器转发的消息。\n\n## 输出格式\n\nAlice 可以输出若干行消息，每行必须为：\n\n```text\nBIT 0\n```\n\n或\n\n```text\nBIT 1\n```\n\n通信结束时输出：\n\n```text\nDONE\n```\n\nBob 最终输出一行：\n\n```text\nANSWER v\n```\n\n其中 `v` 为 `0` 或 `1`。\n\n## 通信限制\n\n- Alice 至多发送 `n` 条 `BIT` 消息。\n- 每条消息后必须刷新输出缓冲区。\n- 非法消息、超出通信上限、提前退出或答案错误均判为错误。\n\n## 数据范围\n\n- `1 <= n <= 32`\n- `0 <= k < n`\n- `s` 只包含字符 `0` 和 `1`\n",
   "limits": {
     "tl_alice_sec": 1.0,
     "tl_bob_sec": 1.0,
@@ -13,14 +13,30 @@
     "ml_manager_mb": 256
   },
   "protocol": {
-    "alice_input": "n s",
-    "bob_input": "n k max_bits",
-    "alice_to_bob": "若干行 BIT 0/1，最后 DONE",
-    "bob_output": "ANSWER 0/1"
+    "mode": "line_text",
+    "description": "Alice 持有 01 串，Bob 持有私有下标；Bob 通过 Alice 的有限 BIT 通信查询目标位。",
+    "roles": "Alice 初始输入 n s；Bob 初始输入 n k max_bits。两端不能共享内存或文件，只能通过评测器转发的消息通信。",
+    "communication_format": "Alice -> Bob: BIT 0 / BIT 1，最后 DONE；Bob 输出 ANSWER 0/1。",
+    "message_format": "最多 n 条 BIT；每条消息一行，必须 flush。"
   },
   "testcases": [
-    { "input": "testdata/1.in", "score": 34 },
-    { "input": "testdata/2.in", "score": 33 },
-    { "input": "testdata/3.in", "score": 33 }
-  ]
+    {
+      "input": "testdata/1.in",
+      "score": 34
+    },
+    {
+      "input": "testdata/2.in",
+      "score": 33
+    },
+    {
+      "input": "testdata/3.in",
+      "score": 33
+    }
+  ],
+  "tags": [
+    "通信",
+    "位运算",
+    "信息不对称"
+  ],
+  "visibility": "published"
 }

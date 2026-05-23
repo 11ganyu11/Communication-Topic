@@ -3,7 +3,7 @@
   "title": "阈值求和判断",
   "type": "communication",
   "submission_model": "process_io",
-  "description": "Alice 知 x，Bob 知 y 与阈值 T（0≤x,y≤max_value）。Bob 判断 x+y≥T 是否成立，输出 GE 1 或 GE 0；Alice 以 BIT 流传递 x。",
+  "description": "## 题目背景\n\nAlice 知道一个数 `x`，Bob 知道另一个数 `y` 和阈值 `T`。Bob 想判断二者之和是否达到阈值，但他看不到 `x`。\n\n## 题目描述\n\n给定 `max_value`、`x`、`y` 和 `T`。Alice 只知道 `x`，Bob 只知道 `y` 与 `T`。通信结束后，Bob 需要判断 `x + y >= T` 是否成立。\n\n成立时输出 `GE 1`，否则输出 `GE 0`。\n\n## 输入格式\n\nAlice 初始读入：\n\n```text\nmax_value x\n```\n\nBob 初始读入：\n\n```text\nmax_value y T max_bits\n```\n\n## 输出格式\n\nAlice 可以输出若干行：\n\n```text\nBIT 0\nBIT 1\n```\n\n通信结束时输出：\n\n```text\nDONE\n```\n\nBob 最终输出：\n\n```text\nGE v\n```\n\n其中 `v` 为 `0` 或 `1`。\n\n## 通信限制\n\n- `max_bits` 为表示 `max_value` 所需的二进制位数。\n- Alice 至多发送 `max_bits` 条 `BIT` 消息。\n- 每条消息后必须 flush。\n- 非法消息、超量通信或判断错误均判为错误。\n\n## 数据范围\n\n- `1 <= max_value <= 1023`\n- `0 <= x, y <= max_value`\n- `0 <= T <= 2 * max_value`\n",
   "limits": {
     "tl_alice_sec": 1.0,
     "tl_bob_sec": 1.0,
@@ -13,14 +13,30 @@
     "ml_manager_mb": 256
   },
   "protocol": {
-    "alice_input": "max_value x",
-    "bob_input": "max_value y threshold max_bits",
-    "alice_to_bob": "x 的二进制 BIT 流，最后 DONE",
-    "bob_output": "GE 0/1"
+    "mode": "line_text",
+    "description": "Alice 持有 x，Bob 持有 y 与阈值 T；Bob 判断 x+y 是否达到阈值。",
+    "roles": "Alice 初始输入 max_value x；Bob 初始输入 max_value y T max_bits。",
+    "communication_format": "Alice -> Bob: BIT 0 / BIT 1，最后 DONE；Bob 输出 GE 0/1。",
+    "message_format": "最多 bit_width(max_value) 条 BIT；每条消息一行，必须 flush。"
   },
   "testcases": [
-    { "input": "testdata/1.in", "score": 34 },
-    { "input": "testdata/2.in", "score": 33 },
-    { "input": "testdata/3.in", "score": 33 }
-  ]
+    {
+      "input": "testdata/1.in",
+      "score": 34
+    },
+    {
+      "input": "testdata/2.in",
+      "score": 33
+    },
+    {
+      "input": "testdata/3.in",
+      "score": 33
+    }
+  ],
+  "tags": [
+    "通信",
+    "比较",
+    "位运算"
+  ],
+  "visibility": "published"
 }
