@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-for p in private-index hamming-distance set-intersection threshold-sum one-diff-position; do
+for p in private-index hamming-distance set-intersection threshold-sum one-diff-position equality-check interval-count inner-product-parity; do
     echo "=== $p ==="
     out=$("$ROOT/scripts/run.sh" "$ROOT/problems/$p" \
         "$ROOT/problems/$p/samples/communication.cpp" \

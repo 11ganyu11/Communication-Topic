@@ -214,6 +214,9 @@ docker run --rm cj-judge smoke
 - `set-intersection`：Bob 根据双方私有集合计算交集大小。
 - `threshold-sum`：Bob 根据自己的数值与阈值判断 `x + y >= T`。
 - `one-diff-position`：函数式通信题，Alice 用一个整数帮助 Bob 找到唯一不同位置。
+- `equality-check`：Bob 根据双方私有 01 串判断是否相等。
+- `interval-count`：Bob 根据私有区间统计 Alice 私有串中的 1 的个数。
+- `inner-product-parity`：Bob 根据双方私有 01 串计算二进制内积奇偶性。
 
 原来只用于演示评测器、直接传递答案或协议过于空泛的弱例题已移除。
 

@@ -1,0 +1,42 @@
+{
+  "name": "interval-count",
+  "title": "区间 1 的个数",
+  "type": "communication",
+  "submission_model": "process_io",
+  "description": "## 题目描述\n\nAlice 持有长度为 `n` 的 01 串 `s`，Bob 持有一个区间 `[l, r]`。Bob 不知道 `s`，需要在通信后求出区间内字符 `1` 的个数。\n\n## 通信模型\n\n同一份提交代码会分别以 Alice 和 Bob 身份运行。Alice 只能看到 `n, s`，Bob 只能看到 `n, l, r` 和通信上限 `max_bits`。\n\n## 任务要求\n\nBob 最终输出 `COUNT c`，其中 `c` 为 `s_l, s_{l+1}, ..., s_r` 中字符 `1` 的数量。下标从 `0` 开始。\n\n## 通信协议\n\nAlice 可以向 Bob 发送若干条 `BIT 0` 或 `BIT 1` 消息，并以 `DONE` 结束通信。Bob 只需输出一次最终答案。\n\nAlice 发送的 `BIT` 消息数量不得超过 `n`，每条消息后必须刷新输出缓冲区。\n\n## 数据范围与限制\n\n- `1 <= n <= 32`\n- `0 <= l <= r < n`\n- `s` 只包含 `0` 和 `1`\n- 非法消息、超出通信上限或答案错误均判为错误\n",
+  "limits": {
+    "tl_alice_sec": 1.0,
+    "tl_bob_sec": 1.0,
+    "tl_manager_sec": 5.0,
+    "ml_alice_mb": 512,
+    "ml_bob_mb": 512,
+    "ml_manager_mb": 256
+  },
+  "protocol": {
+    "mode": "line_text",
+    "description": "Alice 持有 01 串，Bob 持有私有区间；Bob 统计区间内 1 的个数。",
+    "roles": "Alice 私有数据为 n,s；Bob 私有数据为 n,l,r,max_bits。",
+    "communication_format": "Alice -> Bob: BIT 0 / BIT 1，最后 DONE；Bob: COUNT c。",
+    "message_format": "最多 n 条 BIT；每条消息一行，必须 flush。"
+  },
+  "testcases": [
+    {
+      "input": "testdata/1.in",
+      "score": 34
+    },
+    {
+      "input": "testdata/2.in",
+      "score": 33
+    },
+    {
+      "input": "testdata/3.in",
+      "score": 33
+    }
+  ],
+  "tags": [
+    "通信",
+    "前缀和",
+    "区间"
+  ],
+  "visibility": "published"
+}

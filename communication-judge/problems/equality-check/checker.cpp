@@ -1,0 +1,23 @@
+#include "../../manager/checkerlib.hpp"
+
+int main(int argc, char** argv) {
+    cj::Checker ck(argc, argv);
+
+    auto [n, a, b] = ck.input().read<int, std::string, std::string>();
+    ck.require_input(n > 0 && n <= 32, "n out of range");
+    ck.require_input((int)a.size() == n && (int)b.size() == n, "bad string length");
+    ck.require_input(cj::is_bit_string(a) && cj::is_bit_string(b), "bad bit strings");
+
+    int expected = (a == b) ? 1 : 0;
+
+    ck.max_messages(n * 2 + 10).timeout_ms(1200);
+    ck.alice().send(n, a);
+    ck.bob().send(n, b, n);
+
+    int bits = ck.relay_bits("alice", "bob", n);
+    int got = ck.bob().expect_bit_after("EQ");
+    ck.require_eq(got, expected, "wrong EQ");
+
+    ck.ac("equal=" + std::to_string(expected)
+          + ", bits=" + std::to_string(bits));
+}
