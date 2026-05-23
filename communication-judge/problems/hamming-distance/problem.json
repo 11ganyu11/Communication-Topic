@@ -3,7 +3,7 @@
   "title": "两串汉明距离",
   "type": "communication",
   "submission_model": "process_io",
-  "description": "## 题目背景\n\nAlice 和 Bob 各自持有一个等长 01 串。Bob 想知道两个串有多少个位置不同，但他无法直接看到 Alice 的串。\n\n## 题目描述\n\n给定两个长度为 `n` 的 01 串 `a` 和 `b`。Alice 只知道 `a`，Bob 只知道 `b`。通信结束后，Bob 需要输出二者的汉明距离。\n\n汉明距离定义为满足 `a_i != b_i` 的位置数量。\n\n## 输入格式\n\nAlice 初始读入一行：\n\n```text\nn a\n```\n\nBob 初始读入一行：\n\n```text\nn b max_bits\n```\n\n随后 Bob 会继续读取由 Alice 经评测器转发的消息。\n\n## 输出格式\n\nAlice 可以输出若干行：\n\n```text\nBIT 0\nBIT 1\n```\n\n通信结束时输出：\n\n```text\nDONE\n```\n\nBob 最终输出：\n\n```text\nDIST d\n```\n\n其中 `d` 为两个串的汉明距离。\n\n## 通信限制\n\n- Alice 至多发送 `n` 条 `BIT` 消息。\n- 消息格式必须严格匹配，且每条消息后必须 flush。\n- Bob 输出错误距离、非法消息或超量通信均判为错误。\n\n## 数据范围\n\n- `1 <= n <= 32`\n- `a` 和 `b` 长度均为 `n`\n- `a` 和 `b` 只包含字符 `0` 和 `1`\n",
+  "description": "## 题目描述\n\nAlice 持有一个长度为 `n` 的 01 串 `a`，Bob 持有另一个长度为 `n` 的 01 串 `b`。Bob 不知道 `a`，需要在通信后求出 `a` 与 `b` 的汉明距离。\n\n## 通信模型\n\n同一份提交代码会分别以 Alice 和 Bob 身份运行。Alice 只能看到 `n, a`，Bob 只能看到 `n, b` 和通信上限 `max_bits`。\n\n## 任务要求\n\nBob 最终输出 `DIST d`，其中 `d` 为满足 `a_i != b_i` 的位置数量。\n\n## 通信协议\n\nAlice 可以向 Bob 发送若干条 `BIT 0` 或 `BIT 1` 消息，并以 `DONE` 结束通信。Bob 只需输出一次最终答案。\n\nAlice 发送的 `BIT` 消息数量不得超过 `n`，每条消息后必须刷新输出缓冲区。\n\n## 数据范围与限制\n\n- `1 <= n <= 32`\n- `a` 和 `b` 长度均为 `n`\n- `a` 和 `b` 只包含 `0` 和 `1`\n- 非法消息、超出通信上限或答案错误均判为错误\n",
   "limits": {
     "tl_alice_sec": 1.0,
     "tl_bob_sec": 1.0,
@@ -14,9 +14,9 @@
   },
   "protocol": {
     "mode": "line_text",
-    "description": "Alice 持有 a，Bob 持有 b；Bob 需要通过有限 BIT 通信计算汉明距离。",
-    "roles": "Alice 初始输入 n a；Bob 初始输入 n b max_bits。",
-    "communication_format": "Alice -> Bob: BIT 0 / BIT 1，最后 DONE；Bob 输出 DIST d。",
+    "description": "Alice 持有 a，Bob 持有 b；Bob 通过有限 BIT 通信计算汉明距离。",
+    "roles": "Alice 私有数据为 n,a；Bob 私有数据为 n,b,max_bits。",
+    "communication_format": "Alice -> Bob: BIT 0 / BIT 1，最后 DONE；Bob: DIST d。",
     "message_format": "最多 n 条 BIT；每条消息一行，必须 flush。"
   },
   "testcases": [

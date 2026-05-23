@@ -6,7 +6,7 @@
   "function_header": {
     "filename": "communication.h"
   },
-  "description": "## 题目背景\n\nAlice 和 Bob 各自持有一个等长 01 串。已知两个串至多只有一处不同。\n\n你需要让 Alice 用一个整数向 Bob 传递有限信息，使 Bob 找出唯一不同的位置。\n\n## 题目描述\n\n给定等长 01 串 `S` 和 `T`。Alice 只知道 `S`，Bob 只知道 `T`。Alice 返回一个整数 `X`，Bob 根据 `T` 和 `X` 返回 `P`。\n\n若 `S = T`，Bob 应返回 `0`；否则 Bob 应返回唯一满足 `S_P != T_P` 的位置 `P`。位置从 `1` 开始编号。\n\n## 输入格式\n\n本题为函数式通信题，没有标准输入输出。你只需实现头文件中声明的两个函数：\n\n```cpp\nint Alice(std::string S);\nint Bob(std::string T, int X);\n```\n\n评测器会先调用 Alice，再将 Alice 的返回值作为参数传给 Bob。\n\n## 输出格式\n\n- `Alice(S)` 返回整数 `X`，必须满足 `0 <= X < 2^20`。\n- `Bob(T, X)` 返回整数 `P`，必须满足 `0 <= P <= |T|`。\n\n## 通信限制\n\nAlice 只能通过返回值 `X` 向 Bob 发送信息。Alice 与 Bob 分进程运行，不能依赖全局变量、文件、网络或其他外部状态共享信息。\n\n## 数据范围\n\n- `1 <= |S| = |T| <= 10^6`\n- `S`、`T` 只包含字符 `0` 和 `1`\n- `S` 与 `T` 至多有一处不同\n",
+  "description": "## 题目描述\n\nAlice 持有 01 串 `S`，Bob 持有等长 01 串 `T`。已知 `S` 与 `T` 至多只有一处不同。Alice 需要向 Bob 传递有限信息，使 Bob 找出唯一不同的位置。\n\n## 函数接口\n\n本题为函数式通信题。你需要实现：\n\n```cpp\nint Alice(std::string S);\nint Bob(std::string T, int X);\n```\n\n评测器先调用 `Alice(S)` 得到 `X`，再调用 `Bob(T, X)` 得到答案。\n\n## 任务要求\n\n若 `S = T`，Bob 应返回 `0`；否则 Bob 应返回唯一满足 `S_P != T_P` 的位置 `P`。位置从 `1` 开始编号。\n\nAlice 的返回值必须满足 `0 <= X < 2^20`，Bob 的返回值必须满足 `0 <= P <= |T|`。\n\n## 通信限制\n\nAlice 只能通过返回值 `X` 向 Bob 发送信息。Alice 与 Bob 分进程运行，不能依赖全局变量、文件、网络或其他外部状态共享信息。\n\n## 数据范围与限制\n\n- `1 <= |S| = |T| <= 10^6`\n- `S`、`T` 只包含 `0` 和 `1`\n- `S` 与 `T` 至多有一处不同\n- 返回值越界或位置错误均判为错误\n",
   "limits": {
     "tl_alice_sec": 2.0,
     "tl_bob_sec": 2.0,
