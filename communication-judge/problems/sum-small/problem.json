@@ -2,6 +2,7 @@
     "name": "sum-small",
     "title": "两数之和（小范围）",
     "type": "communication",
+    "submission_model": "process_io",
     "description": "Alice 知道 a、b（0≤a,b≤1023），把 s=a+b 的二进制（至多 11 bit）传给 Bob，Bob 输出 SUM s。",
     "limits": {
         "tl_alice_sec": 1.0,

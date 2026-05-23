@@ -98,6 +98,18 @@ void make_pipe(int fds[2]) {
     if (::pipe(fds) < 0) die("pipe() failed");
 }
 
+void close_fd(int& fd) {
+    if (fd >= 0) {
+        ::close(fd);
+        fd = -1;
+    }
+}
+
+void set_nonblock(int fd) {
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl != -1) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+}
+
 long env_long(const char* name, long fallback, long lo, long hi) {
     const char* raw = std::getenv(name);
     if (!raw || !*raw) return fallback;
@@ -466,6 +478,193 @@ void dup2_or_die(int old_fd, int new_fd) {
     }
 }
 
+std::string json_escape_sample(const char* data, size_t len, size_t max_len) {
+    size_t n = std::min(len, max_len);
+    std::string out;
+    out.reserve(n + 16);
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = static_cast<unsigned char>(data[i]);
+        switch (c) {
+            case '\\': out += "\\\\"; break;
+            case '"':  out += "\\\""; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c >= 0x20 && c <= 0x7e) {
+                    out.push_back(static_cast<char>(c));
+                } else {
+                    char buf[7];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", (unsigned)c);
+                    out += buf;
+                }
+        }
+    }
+    return out;
+}
+
+std::string hex_sample(const char* data, size_t len, size_t max_len) {
+    static const char* digits = "0123456789abcdef";
+    size_t n = std::min(len, max_len);
+    std::string out;
+    out.reserve(n * 3);
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = static_cast<unsigned char>(data[i]);
+        if (i) out.push_back(' ');
+        out.push_back(digits[c >> 4]);
+        out.push_back(digits[c & 0x0f]);
+    }
+    return out;
+}
+
+bool fd_trace_enabled() {
+    static int enabled = [] {
+        const char* raw = std::getenv("CJ_FD_TRACE");
+        if (!raw) return 1;
+        std::string v(raw);
+        return (v == "0" || v == "false" || v == "FALSE" ||
+                v == "off" || v == "OFF") ? 0 : 1;
+    }();
+    return enabled != 0;
+}
+
+size_t fd_trace_payload_limit() {
+    static size_t limit = [] {
+        const char* raw = std::getenv("CJ_TRACE_PAYLOAD_MAX");
+        if (!raw) return (size_t)240;
+        char* end = nullptr;
+        long value = std::strtol(raw, &end, 10);
+        if (end == raw || value < 0) return (size_t)240;
+        if (value > 4096) return (size_t)4096;
+        return (size_t)value;
+    }();
+    return limit;
+}
+
+long long& fd_trace_seq() {
+    static long long seq = 1000000;
+    return seq;
+}
+
+void trace_fd_chunk(const std::string& peer,
+                    const std::string& direction,
+                    const char* data,
+                    size_t len) {
+    if (!fd_trace_enabled()) return;
+    size_t max_len = fd_trace_payload_limit();
+    bool truncated = len > max_len;
+    long long seq = ++fd_trace_seq();
+    std::string hexed = hex_sample(data, len, max_len);
+    std::fprintf(
+        stderr,
+        "[cj-trace] {\"seq\":%lld,\"peer\":\"%s\",\"direction\":\"%s\","
+        "\"kind\":\"fd\",\"layer\":\"fd\",\"bytes\":%zu,\"payload_len\":%zu,"
+        "\"payload\":\"%s\",\"payload_hex\":\"%s\",\"truncated\":%s}\n",
+        seq,
+        json_escape_sample(peer.data(), peer.size(), peer.size()).c_str(),
+        json_escape_sample(direction.data(), direction.size(), direction.size()).c_str(),
+        len,
+        len,
+        json_escape_sample(data, len, max_len).c_str(),
+        hexed.c_str(),
+        truncated ? "true" : "false"
+    );
+    std::fflush(stderr);
+}
+
+struct Relay {
+    std::string peer;
+    std::string direction;
+    int read_fd = -1;
+    int write_fd = -1;
+    bool read_open = true;
+    bool write_open = true;
+    bool overflow = false;
+    std::string pending;
+};
+
+void close_relay(Relay& r) {
+    close_fd(r.read_fd);
+    close_fd(r.write_fd);
+    r.read_open = false;
+    r.write_open = false;
+    r.pending.clear();
+}
+
+void relay_read_available(Relay& r) {
+    if (!r.read_open) return;
+    constexpr size_t MAX_PENDING = 4 * 1024 * 1024;
+    char buf[4096];
+    while (true) {
+        ssize_t n = ::read(r.read_fd, buf, sizeof(buf));
+        if (n > 0) {
+            trace_fd_chunk(r.peer, r.direction, buf, (size_t)n);
+            if (r.pending.size() + (size_t)n > MAX_PENDING) {
+                if (!r.overflow) {
+                    std::fprintf(stderr,
+                                 "[judge] relay buffer exceeded for %s, closing channel\n",
+                                 r.direction.c_str());
+                    r.overflow = true;
+                }
+                close_fd(r.read_fd);
+                close_fd(r.write_fd);
+                r.read_open = false;
+                r.write_open = false;
+                r.pending.clear();
+                return;
+            }
+            r.pending.append(buf, buf + n);
+            continue;
+        }
+        if (n == 0) {
+            close_fd(r.read_fd);
+            r.read_open = false;
+            if (r.pending.empty()) {
+                close_fd(r.write_fd);
+                r.write_open = false;
+            }
+            return;
+        }
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return;
+        close_fd(r.read_fd);
+        r.read_open = false;
+        if (r.pending.empty()) {
+            close_fd(r.write_fd);
+            r.write_open = false;
+        }
+        return;
+    }
+}
+
+void relay_write_available(Relay& r) {
+    if (!r.write_open) return;
+    while (!r.pending.empty()) {
+        ssize_t n = ::write(r.write_fd, r.pending.data(), r.pending.size());
+        if (n > 0) {
+            r.pending.erase(0, (size_t)n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        close_fd(r.write_fd);
+        r.write_open = false;
+        r.pending.clear();
+        return;
+    }
+    if (!r.read_open) {
+        close_fd(r.write_fd);
+        r.write_open = false;
+    }
+}
+
+void prepare_relay(Relay& r) {
+    set_nonblock(r.read_fd);
+    set_nonblock(r.write_fd);
+}
+
 pid_t fork_player(const std::string& exe, int stdin_fd, int stdout_fd,
                   double tl, long ml) {
     pid_t pid = ::fork();
@@ -584,34 +783,46 @@ int main(int argc, char** argv) {
     Args a;
     parse_args(argc, argv, a);
 
-    // 4 条管道
-    int a2m[2], m2a[2], b2m[2], m2b[2], v_pipe[2];
-    make_pipe(a2m); make_pipe(m2a);
-    make_pipe(b2m); make_pipe(m2b);
+    // 父进程作为 fd 层代理转发 Alice/Bob 与 manager 的通信，并记录底层 trace。
+    int a_out[2], a_in[2], a_mgr_in[2], a_mgr_out[2];
+    int b_out[2], b_in[2], b_mgr_in[2], b_mgr_out[2];
+    int v_pipe[2];
+    make_pipe(a_out); make_pipe(a_in);
+    make_pipe(a_mgr_in); make_pipe(a_mgr_out);
+    make_pipe(b_out); make_pipe(b_in);
+    make_pipe(b_mgr_in); make_pipe(b_mgr_out);
     make_pipe(v_pipe); // manager 把 verdict 写给我们
 
     // SIGPIPE 忽略，避免对端关闭时整个 judge 被杀
     std::signal(SIGPIPE, SIG_IGN);
 
     pid_t pid_alice = fork_player(a.alice,
-                                  m2a[0], a2m[1],
+                                  a_in[0], a_out[1],
                                   a.tl_alice, a.ml_alice);
     pid_t pid_bob   = fork_player(a.bob,
-                                  m2b[0], b2m[1],
+                                  b_in[0], b_out[1],
                                   a.tl_bob, a.ml_bob);
 
     pid_t pid_mgr   = fork_manager(a.manager, a.input,
-                                   a2m[0], m2a[1],
-                                   b2m[0], m2b[1],
+                                   a_mgr_in[0], a_mgr_out[1],
+                                   b_mgr_in[0], b_mgr_out[1],
                                    v_pipe[1],
                                    a.tl_manager, a.ml_manager);
 
     // 父进程：关掉所有用不到的 fd
-    ::close(a2m[0]); ::close(a2m[1]);
-    ::close(m2a[0]); ::close(m2a[1]);
-    ::close(b2m[0]); ::close(b2m[1]);
-    ::close(m2b[0]); ::close(m2b[1]);
+    ::close(a_out[1]); ::close(a_in[0]);
+    ::close(a_mgr_in[0]); ::close(a_mgr_out[1]);
+    ::close(b_out[1]); ::close(b_in[0]);
+    ::close(b_mgr_in[0]); ::close(b_mgr_out[1]);
     ::close(v_pipe[1]);
+
+    std::vector<Relay> relays = {
+        {"alice", "alice->manager", a_out[0], a_mgr_in[1], true, true, false, ""},
+        {"alice", "manager->alice", a_mgr_out[0], a_in[1], true, true, false, ""},
+        {"bob",   "bob->manager",   b_out[0], b_mgr_in[1], true, true, false, ""},
+        {"bob",   "manager->bob",   b_mgr_out[0], b_in[1], true, true, false, ""},
+    };
+    for (auto& r : relays) prepare_relay(r);
 
     // 异步读 manager 的 verdict 输出
     auto t_start = std::chrono::steady_clock::now();
@@ -663,13 +874,39 @@ int main(int argc, char** argv) {
     bool wall_killed = false;
     bool mgr_was_alive = true;
     while (alive > 0) {
-        // 先尝试读 verdict pipe
-        struct pollfd pfd { vfd, POLLIN, 0 };
-        ::poll(&pfd, 1, 100);
-        if (pfd.revents & (POLLIN | POLLHUP)) {
+        std::vector<struct pollfd> pfds;
+        pfds.push_back({vfd, POLLIN, 0});
+        for (const auto& r : relays) {
+            if (r.read_open && r.pending.size() < 4 * 1024 * 1024) {
+                pfds.push_back({r.read_fd, POLLIN | POLLHUP | POLLERR, 0});
+            }
+            if (r.write_open && !r.pending.empty()) {
+                pfds.push_back({r.write_fd, POLLOUT | POLLERR, 0});
+            }
+        }
+        ::poll(pfds.data(), pfds.size(), 100);
+
+        size_t poll_idx = 0;
+        if (pfds[poll_idx++].revents & (POLLIN | POLLHUP)) {
             char buf[4096];
             ssize_t n = ::read(vfd, buf, sizeof(buf));
             if (n > 0) verdict_buf.append(buf, buf + n);
+        }
+        for (auto& r : relays) {
+            if (r.read_open && r.pending.size() < 4 * 1024 * 1024) {
+                short revents = pfds[poll_idx++].revents;
+                if (revents & (POLLIN | POLLHUP | POLLERR)) {
+                    relay_read_available(r);
+                }
+            }
+            if (r.write_open && !r.pending.empty()) {
+                short revents = pfds[poll_idx++].revents;
+                if (revents & (POLLOUT | POLLERR)) {
+                    relay_write_available(r);
+                }
+            } else if (!r.read_open && r.pending.empty() && r.write_open) {
+                relay_write_available(r);
+            }
         }
         reap_nohang();
 
@@ -714,6 +951,7 @@ int main(int argc, char** argv) {
     reap_blocking(pid_alice, st_alice, alice_rss_kb, &alice_elapsed_sec);
     reap_blocking(pid_bob, st_bob, bob_rss_kb, &bob_elapsed_sec);
     reap_blocking(pid_mgr, st_mgr, manager_rss_kb, nullptr);
+    for (auto& r : relays) close_relay(r);
 
     // manager 退出后再彻底吸干 verdict pipe
     while (true) {

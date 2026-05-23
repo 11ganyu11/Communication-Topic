@@ -46,7 +46,7 @@
             {% endfor %}
         </select>
         <div class="form-text">
-            草稿和隐藏题仅管理员可见；已发布题会出现在公开题库，并允许用户提交。
+            草稿和隐藏题仅管理员可见；选择已发布时会先执行发布前校验，通过后才公开。
         </div>
     </div>
 
@@ -58,40 +58,72 @@
         <div class="form-text">多个标签用空格、逗号或分号分隔。</div>
     </div>
 
-    <div class="mb-3">
-        <label class="form-label">题面（Markdown） <span class="text-danger">*</span></label>
-        <textarea name="statement" class="form-control" rows="8" required
-                  placeholder="题面建议用五个 ## 标题：题目背景、题目描述、输入格式、输出格式、说明">{{ (form.statement if form else problem.statement if problem else '') or '' }}</textarea>
+    {% set statement_value = (form.statement if form else problem.statement if problem else '') or '' %}
+    <div class="mb-3 markdown-editor" data-markdown-preview-root
+         data-preview-url="{{ url_for('problems.admin_markdown_preview') }}">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <label class="form-label mb-0">题面（Markdown） <span class="text-danger">*</span></label>
+            <span class="text-muted small" data-markdown-preview-state>实时预览</span>
+        </div>
+        <div class="markdown-editor-grid">
+            <textarea name="statement" class="form-control markdown-editor-source" rows="12" required
+                      data-markdown-source
+                      placeholder="题面建议用五个 ## 标题：题目背景、题目描述、输入格式、输出格式、说明">{{ statement_value }}</textarea>
+            <div class="markdown-preview-pane">
+                <div class="markdown-preview-title">题面预览</div>
+                <div class="markdown-body markdown-preview-body" data-markdown-preview>
+                    {{ statement_value | md }}
+                </div>
+            </div>
+        </div>
     </div>
 
     <section class="form-section-panel mb-3">
-        <div class="form-section-title">交互协议与通信格式</div>
+        <div class="form-section-title-row">
+            <div class="form-section-title mb-0">交互协议与通信格式</div>
+            <div class="d-flex align-items-center gap-2">
+                <select class="form-select form-select-sm protocol-template-select"
+                        data-protocol-template>
+                    <option value="">协议模板</option>
+                    <option value="line_text">行文本通信</option>
+                    <option value="binary_u32le">二进制帧通信</option>
+                    <option value="cpp_functions">C++ 函数式通信</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-secondary"
+                        data-insert-protocol-template>套用</button>
+            </div>
+        </div>
             <div class="mb-3">
                 <label class="form-label">协议模式</label>
                 <input type="text" name="protocol_mode" class="form-control"
+                       data-protocol-mode
                        value="{{ (form.protocol_mode if form else protocol_mode_default|default('')) or '' }}"
                        placeholder="例如：line_text / binary_u32le / cpp_functions">
             </div>
             <div class="mb-3">
                 <label class="form-label">交互协议说明</label>
                 <textarea name="protocol_doc" class="form-control" rows="5"
+                          data-protocol-doc
                           placeholder="描述 Alice、Bob、评测器之间如何交换信息，以及何时结束通信。">{{ (form.protocol_doc if form else protocol_doc_default|default('')) or '' }}</textarea>
             </div>
             <div class="row">
                 <div class="col-lg-6 mb-3">
                     <label class="form-label">角色与进程模型</label>
                     <textarea name="role_description" class="form-control" rows="5"
+                              data-protocol-roles
                               placeholder="例如：同一份源码会分别作为 alice/bob 运行；checker 通过 fd 3/4/5/6 与两端通信。">{{ (form.role_description if form else role_description_default|default('')) or '' }}</textarea>
                 </div>
                 <div class="col-lg-6 mb-3">
                     <label class="form-label">通信格式定义</label>
                     <textarea name="communication_format" class="form-control" rows="5"
+                              data-protocol-format
                               placeholder="例如：一行一个命令，BIT 0 / BIT 1 / DONE；每条消息后必须 flush。">{{ (form.communication_format if form else communication_format_default|default('')) or '' }}</textarea>
                 </div>
             </div>
             <div class="mb-0">
                 <label class="form-label">消息格式 / 约束</label>
                 <textarea name="message_format" class="form-control" rows="4"
+                          data-protocol-messages
                           placeholder="例如：最大消息数、二进制帧长度、非法格式的判定方式。">{{ (form.message_format if form else message_format_default|default('')) or '' }}</textarea>
             </div>
     </section>

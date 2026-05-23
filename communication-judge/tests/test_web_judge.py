@@ -135,18 +135,25 @@ def test_parse_communication_trace():
     raw = "\n".join([
         "[Test 1]  input=testdata/1.in  full_score=100",
         '[cj-trace] {"seq":1,"peer":"alice","direction":"manager->alice","kind":"line","bytes":4,"payload":"42","truncated":false}',
-        '[cj-trace] {"seq":2,"peer":"bob","direction":"bob->manager","kind":"binary","bytes":7,"payload":"ACK","truncated":false}',
+        '[cj-trace] {"seq":1000001,"peer":"alice","direction":"alice->manager","kind":"fd","layer":"fd","bytes":4,"payload_len":4,"payload":"PING","payload_hex":"50 49 4e 47","truncated":false}',
+        '[cj-trace] {"seq":2,"peer":"bob","direction":"bob->manager","kind":"binary","bytes":7,"payload_len":3,"payload":"ACK","payload_hex":"41 43 4b","truncated":false}',
         "AC 100 ok",
     ])
     trace = parse_communication_trace(raw)
 
-    assert trace["total"] == 2
+    assert trace["total"] == 3
     assert trace["omitted"] == 0
+    assert len(trace["groups"]) == 1
+    assert trace["groups"][0]["label"] == "测试点 #1（testdata/1.in）"
+    assert len(trace["groups"][0]["events"]) == 3
     assert trace["events"][0]["test_index"] == 1
     assert trace["events"][0]["from"] == "Manager"
     assert trace["events"][0]["to"] == "Alice"
-    assert trace["events"][1]["kind"] == "binary"
-    assert trace["events"][1]["payload"] == "ACK"
+    assert trace["events"][1]["layer"] == "fd"
+    assert trace["events"][1]["payload_hex"] == "50 49 4e 47"
+    assert trace["events"][2]["kind"] == "binary"
+    assert trace["events"][2]["payload"] == "ACK"
+    assert trace["events"][2]["payload_len"] == 3
 
 
 if __name__ == "__main__":

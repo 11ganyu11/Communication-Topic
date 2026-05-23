@@ -26,22 +26,32 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
+import tempfile
 import zipfile
 from datetime import datetime, time
 from pathlib import Path
 
 from flask import (
-    Blueprint, current_app, flash, redirect, render_template, request,
+    Blueprint, current_app, flash, jsonify, redirect, render_template, request,
     url_for,
 )
+from werkzeug.utils import secure_filename
 from auth_util import admin_required, is_admin
+from judger import judge
+from markdown_util import render_markdown
 from models import get_db
 from oj_stats import (
     DIFFICULTY_OPTIONS,
     pass_rate,
 )
 from judge_queue import enqueue_submission
-from oj_util import normalize_status, pagination_items
+from oj_util import (
+    normalize_status,
+    pagination_items,
+    parse_communication_trace,
+    parse_testcase_results,
+)
 
 
 bp_problems = Blueprint("problems", __name__)
@@ -62,6 +72,9 @@ PROBLEM_VISIBILITY_LABELS = {
     "published": "已发布",
     "hidden": "隐藏",
 }
+SELFTEST_ALLOWED_EXTS = {"cpp", "cc", "cxx", "c", "py", "java"}
+SELFTEST_CPP_EXTS = {"cpp", "cc", "cxx"}
+SELFTEST_MAX_PASTE_BYTES = 256 * 1024
 DEFAULT_CHECKER_TEMPLATE = """#include "checkerlib.hpp"
 
 int main(int argc, char** argv) {
@@ -604,6 +617,939 @@ def _testcase_items(testdata_dir: Path, problem_json: dict | None = None) -> lis
     return items
 
 
+def _source_ext(filename: str) -> str:
+    return filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+
+
+def _selftest_source_candidates(problem_root: Path) -> list[dict]:
+    samples_dir = problem_root / "samples"
+    if not samples_dir.is_dir():
+        return []
+
+    def sort_key(path: Path):
+        name = path.name.casefold()
+        stem = path.stem.casefold()
+        priority = 30
+        if stem == "communication":
+            priority = 0
+        elif stem == "alice":
+            priority = 1
+        elif stem == "bob":
+            priority = 2
+        elif name.startswith("good") or name.startswith("ok"):
+            priority = 3
+        elif name.startswith("bad") or name.startswith("wrong"):
+            priority = 20
+        return (priority, str(path.relative_to(samples_dir)).casefold())
+
+    candidates: list[dict] = []
+    for path in sorted(samples_dir.rglob("*"), key=sort_key):
+        if not path.is_file():
+            continue
+        ext = _source_ext(path.name)
+        if ext not in SELFTEST_ALLOWED_EXTS:
+            continue
+        rel = path.relative_to(problem_root).as_posix()
+        candidates.append({
+            "rel": rel,
+            "name": path.name,
+            "path": path,
+            "ext": ext,
+            "language": {
+                "cpp": "C++",
+                "cc": "C++",
+                "cxx": "C++",
+                "c": "C",
+                "py": "Python",
+                "java": "Java",
+            }.get(ext, ext.upper()),
+        })
+    return candidates
+
+
+def _pick_selftest_candidate(
+    candidates: list[dict],
+    *,
+    stems: tuple[str, ...],
+    cpp_only: bool = False,
+) -> str:
+    usable = [
+        c for c in candidates
+        if (not cpp_only or c["ext"] in SELFTEST_CPP_EXTS)
+    ]
+    if not usable:
+        return ""
+    for stem in stems:
+        for c in usable:
+            if Path(c["name"]).stem.casefold() == stem:
+                return c["rel"]
+    return usable[0]["rel"]
+
+
+def _default_selftest_form(candidates: list[dict], problem_json: dict) -> dict:
+    model = problem_json.get("submission_model", "process_io")
+    if model == "cpp_functions":
+        alice_sample = _pick_selftest_candidate(
+            candidates, stems=("communication", "solution", "alice"), cpp_only=True
+        )
+        bob_sample = alice_sample
+    else:
+        alice_sample = _pick_selftest_candidate(
+            candidates, stems=("communication", "alice", "solution")
+        )
+        bob_sample = _pick_selftest_candidate(
+            candidates, stems=("communication", "bob", "solution")
+        ) or alice_sample
+
+    return {
+        "source_mode": "sample" if alice_sample else "paste",
+        "alice_sample": alice_sample,
+        "bob_sample": bob_sample,
+        "alice_filename": "communication.cpp",
+        "bob_filename": "communication.cpp",
+        "alice_code": "",
+        "bob_code": "",
+        "test_mode": "official",
+        "test_index": "",
+        "custom_test_input": "",
+        "sandbox": "1",
+    }
+
+
+def _selftest_form_from_request(defaults: dict) -> dict:
+    form = dict(defaults)
+    for key in (
+        "source_mode", "alice_sample", "bob_sample",
+        "alice_filename", "bob_filename", "alice_code", "bob_code",
+        "test_mode", "test_index", "custom_test_input",
+    ):
+        form[key] = request.form.get(key, form.get(key, ""))
+    form["sandbox"] = "1" if request.form.get("sandbox") == "1" else ""
+    return form
+
+
+def _safe_selftest_filename(raw: str, default: str) -> tuple[str, str | None]:
+    name = (raw or "").replace("\\", "/").split("/")[-1].strip()
+    name = secure_filename(name) or default
+    if "." not in name:
+        return name, "源码文件名必须包含扩展名。"
+    ext = _source_ext(name)
+    if ext not in SELFTEST_ALLOWED_EXTS:
+        allowed = ", ".join(sorted(SELFTEST_ALLOWED_EXTS))
+        return name, f"不支持的源码扩展名，仅支持：{allowed}"
+    return name, None
+
+
+def _write_selftest_source(
+    tmp_root: Path,
+    role: str,
+    filename: str,
+    code: str,
+) -> Path:
+    role_dir = tmp_root / role
+    role_dir.mkdir(parents=True, exist_ok=True)
+    path = role_dir / filename
+    path.write_text(code.rstrip() + "\n", encoding="utf-8")
+    return path
+
+
+def _prepare_selftest_sources(
+    form: dict,
+    problem_json: dict,
+    candidates: list[dict],
+    tmp_root: Path,
+) -> tuple[Path | None, Path | None, dict, str | None]:
+    model = problem_json.get("submission_model", "process_io")
+    source_info = {
+        "mode": form.get("source_mode") or "sample",
+        "alice": "",
+        "bob": "",
+        "same_source": False,
+    }
+
+    if source_info["mode"] == "sample":
+        by_rel = {c["rel"]: c for c in candidates}
+        alice_rel = form.get("alice_sample") or ""
+        bob_rel = form.get("bob_sample") or alice_rel
+        if not alice_rel:
+            return None, None, source_info, "请选择 samples/ 中的示例代码，或切换为在线粘贴源码。"
+        if alice_rel not in by_rel:
+            return None, None, source_info, "Alice 示例代码不存在。"
+        if bob_rel not in by_rel:
+            return None, None, source_info, "Bob 示例代码不存在。"
+        if model == "cpp_functions":
+            if by_rel[alice_rel]["ext"] not in SELFTEST_CPP_EXTS:
+                return None, None, source_info, "函数式提交只支持 C++ 示例代码。"
+            if by_rel[bob_rel]["ext"] not in SELFTEST_CPP_EXTS:
+                return None, None, source_info, "函数式提交只支持 C++ 示例代码。"
+        source_info["alice"] = alice_rel
+        source_info["bob"] = bob_rel
+        source_info["same_source"] = alice_rel == bob_rel
+        return by_rel[alice_rel]["path"], by_rel[bob_rel]["path"], source_info, None
+
+    if source_info["mode"] != "paste":
+        return None, None, source_info, "源码来源无效。"
+
+    alice_code = (form.get("alice_code") or "").rstrip()
+    bob_code = (form.get("bob_code") or "").rstrip()
+    if not alice_code:
+        return None, None, source_info, "请粘贴 Alice 源码；Bob 留空时会复用 Alice 源码。"
+    if len(alice_code.encode("utf-8")) > SELFTEST_MAX_PASTE_BYTES:
+        return None, None, source_info, "Alice 源码超过 256KB，自测页面只适合短示例。"
+    if len(bob_code.encode("utf-8")) > SELFTEST_MAX_PASTE_BYTES:
+        return None, None, source_info, "Bob 源码超过 256KB，自测页面只适合短示例。"
+
+    alice_name, err = _safe_selftest_filename(
+        form.get("alice_filename") or "", "communication.cpp"
+    )
+    if err:
+        return None, None, source_info, err
+    bob_name, err = _safe_selftest_filename(
+        form.get("bob_filename") or "", alice_name
+    )
+    if err:
+        return None, None, source_info, err
+
+    if model == "cpp_functions":
+        if _source_ext(alice_name) not in SELFTEST_CPP_EXTS:
+            return None, None, source_info, "函数式提交只支持 C++ 源码。"
+        if bob_code and _source_ext(bob_name) not in SELFTEST_CPP_EXTS:
+            return None, None, source_info, "函数式提交只支持 C++ 源码。"
+
+    alice_path = _write_selftest_source(tmp_root, "alice", alice_name, alice_code)
+    if bob_code:
+        bob_path = _write_selftest_source(tmp_root, "bob", bob_name, bob_code)
+        same_source = False
+    else:
+        bob_path = alice_path
+        bob_name = alice_name
+        same_source = True
+
+    source_info["alice"] = alice_name
+    source_info["bob"] = bob_name
+    source_info["same_source"] = same_source
+    return alice_path, bob_path, source_info, None
+
+
+def _selftest_problem_copy(
+    problem_root: Path,
+    problem_json: dict,
+    tmp_root: Path,
+    test_input: str,
+) -> Path:
+    tmp_problem = tmp_root / "problem"
+    tmp_problem.mkdir(parents=True, exist_ok=True)
+
+    for path in problem_root.iterdir():
+        if path.is_file():
+            shutil.copy2(path, tmp_problem / path.name)
+    include_dir = problem_root / "include"
+    if include_dir.is_dir():
+        shutil.copytree(include_dir, tmp_problem / "include")
+
+    testdata_dir = tmp_problem / "testdata"
+    testdata_dir.mkdir(parents=True, exist_ok=True)
+    (testdata_dir / "selftest.in").write_text(
+        test_input.rstrip("\r\n") + "\n", encoding="utf-8"
+    )
+    copied_json = dict(problem_json)
+    copied_json["testcases"] = [{"input": "testdata/selftest.in", "score": 100.0}]
+    (tmp_problem / "problem.json").write_text(
+        json.dumps(copied_json, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return tmp_problem
+
+
+def _prepare_selftest_target(
+    form: dict,
+    problem_root: Path,
+    problem_json: dict,
+    tmp_root: Path,
+) -> tuple[Path | None, int | None, dict, str | None]:
+    test_info = {
+        "mode": form.get("test_mode") or "official",
+        "label": "全部正式测试点",
+    }
+    testcases = problem_json.get("testcases") or []
+
+    if test_info["mode"] == "custom":
+        custom_input = (form.get("custom_test_input") or "").rstrip("\r\n")
+        if not custom_input.strip():
+            return None, None, test_info, "临时测试点内容不能为空。"
+        test_info["label"] = "临时测试点"
+        return (
+            _selftest_problem_copy(problem_root, problem_json, tmp_root, custom_input),
+            None,
+            test_info,
+            None,
+        )
+
+    if test_info["mode"] != "official":
+        return None, None, test_info, "测试点来源无效。"
+    if not testcases:
+        return None, None, test_info, "当前题目还没有测试点，无法运行自测。"
+
+    raw_index = (form.get("test_index") or "").strip()
+    if not raw_index:
+        return problem_root, None, test_info, None
+    try:
+        idx = int(raw_index)
+    except ValueError:
+        return None, None, test_info, "测试点编号必须是整数。"
+    if idx < 1 or idx > len(testcases):
+        return None, None, test_info, "测试点编号超出范围。"
+    tc = testcases[idx - 1]
+    test_info["label"] = f"测试点 #{idx}（{tc.get('input', 'unknown')}）"
+    return problem_root, idx, test_info, None
+
+
+def _selftest_result_payload(result, source_info: dict, test_info: dict) -> dict:
+    raw_output = result.raw_output or ""
+    return {
+        "status": normalize_status(result.status, float(result.score or 0)),
+        "score": float(result.score or 0),
+        "detail": result.detail or "",
+        "elapsed_sec": result.elapsed_sec,
+        "time_used": result.time_used,
+        "memory_used_kb": result.memory_used_kb,
+        "sandbox": result.sandbox or "",
+        "raw_output": raw_output,
+        "testcases": parse_testcase_results(raw_output),
+        "communication_trace": parse_communication_trace(raw_output),
+        "source": source_info,
+        "target": test_info,
+    }
+
+
+def _validation_check(
+    status: str,
+    title: str,
+    detail: str = "",
+    *,
+    action: str = "",
+) -> dict:
+    return {
+        "status": status,
+        "title": title,
+        "detail": detail,
+        "action": action,
+    }
+
+
+def _validation_summary(checks: list[dict]) -> dict:
+    counts = {"pass": 0, "warn": 0, "fail": 0}
+    for item in checks:
+        status = item.get("status")
+        if status in counts:
+            counts[status] += 1
+    counts["can_publish"] = counts["fail"] == 0
+    counts["total"] = len(checks)
+    return counts
+
+
+def _set_problem_json_visibility(problem_root: Path, visibility: str) -> None:
+    problem_json = _load_problem_json(problem_root)
+    problem_json["visibility"] = visibility
+    (problem_root / "problem.json").write_text(
+        json.dumps(problem_json, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _compile_checker_for_publish(problem_root: Path) -> tuple[bool, str]:
+    checker_path = problem_root / "checker.cpp"
+    root = Path(current_app.config["PROJECT_ROOT"])
+    with tempfile.TemporaryDirectory(prefix="cj-checker-compile-") as td:
+        out = Path(td) / "checker"
+        try:
+            proc = subprocess.run(
+                [
+                    "g++", "-O2", "-std=c++17", "-Wall",
+                    f"-I{root / 'manager'}",
+                    "-o", str(out),
+                    str(checker_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        except FileNotFoundError:
+            return False, "找不到 g++，请确认评测环境已安装 C++ 编译器。"
+        except subprocess.TimeoutExpired:
+            return False, "checker.cpp 编译超过 30 秒。"
+    if proc.returncode != 0:
+        output = (proc.stderr or proc.stdout or "编译失败").strip()
+        lines = output.splitlines()
+        if len(lines) > 12:
+            output = "\n".join(lines[:12]) + f"\n... 还有 {len(lines) - 12} 行"
+        return False, output
+    return True, ""
+
+
+def _publish_validation_problem(fields: dict, base: dict | None = None) -> dict:
+    problem = dict(base or {})
+    problem.update({
+        "title": fields.get("title", ""),
+        "statement": fields.get("statement", ""),
+        "protocol_doc": fields.get("protocol_doc", ""),
+        "time_limit": fields.get("time_limit", 0),
+        "memory_limit": fields.get("memory_limit", 0),
+        "visibility": fields.get("visibility", "draft"),
+    })
+    return problem
+
+
+def _publish_protocol_present(problem: dict, problem_json: dict) -> bool:
+    protocol = problem_json.get("protocol") or {}
+    if not isinstance(protocol, dict):
+        return False
+    fields = [
+        problem.get("protocol_doc"),
+        protocol.get("mode"),
+        protocol.get("description"),
+        protocol.get("roles"),
+        protocol.get("role_description"),
+        protocol.get("communication_format"),
+        protocol.get("format"),
+        protocol.get("message_format"),
+        protocol.get("messages"),
+        protocol.get("alice_to_bob"),
+        protocol.get("alice_input"),
+        protocol.get("bob_input"),
+        protocol.get("alice_output"),
+        protocol.get("bob_output"),
+        protocol.get("submission"),
+    ]
+    return any(str(value or "").strip() for value in fields)
+
+
+def _validate_problem_json_completeness(problem: dict, problem_json: dict) -> dict:
+    if not isinstance(problem_json, dict):
+        return _validation_check("fail", "problem.json 完整性", "problem.json 顶层必须是对象。")
+
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    title = str(problem_json.get("title") or problem.get("title") or "").strip()
+    description = str(
+        problem_json.get("description") or problem.get("statement") or ""
+    ).strip()
+    if not str(problem_json.get("name") or "").strip():
+        errors.append("缺少 name")
+    if not title:
+        errors.append("缺少 title")
+    if problem_json.get("type") != "communication":
+        errors.append("type 必须为 communication")
+    if not description:
+        errors.append("缺少 description")
+
+    model = problem_json.get("submission_model", "process_io")
+    if model not in SUBMISSION_MODELS:
+        errors.append(f"submission_model 无效：{model}")
+    elif "submission_model" not in problem_json:
+        errors.append("缺少 submission_model")
+
+    protocol = problem_json.get("protocol")
+    if not isinstance(protocol, dict) or not _publish_protocol_present(problem, problem_json):
+        errors.append("protocol 缺少协议/通信格式说明")
+
+    limits = problem_json.get("limits")
+    required_limits = (
+        "tl_alice_sec",
+        "tl_bob_sec",
+        "tl_manager_sec",
+        "ml_alice_mb",
+        "ml_bob_mb",
+        "ml_manager_mb",
+    )
+    if not isinstance(limits, dict):
+        errors.append("缺少 limits")
+    else:
+        for key in required_limits:
+            if key not in limits:
+                errors.append(f"limits 缺少 {key}")
+                continue
+            try:
+                value = float(limits[key])
+            except (TypeError, ValueError):
+                errors.append(f"limits.{key} 不是数字")
+                continue
+            if value <= 0:
+                errors.append(f"limits.{key} 必须为正数")
+
+    testcases = problem_json.get("testcases")
+    if not isinstance(testcases, list) or not testcases:
+        errors.append("testcases 不能为空")
+
+    if errors:
+        detail = "；".join(errors[:10])
+        if len(errors) > 10:
+            detail += f"；还有 {len(errors) - 10} 项"
+        return _validation_check("fail", "problem.json 完整性", detail)
+    if warnings:
+        return _validation_check(
+            "warn", "problem.json 完整性", "；".join(warnings)
+        )
+    return _validation_check("pass", "problem.json 完整性", "关键字段完整。")
+
+
+def _run_publish_validation(
+    problem: dict,
+    problem_root: Path,
+    *,
+    run_sample: bool = True,
+) -> dict:
+    checks: list[dict] = []
+    problem_json: dict = {}
+    can_run_sample = True
+
+    if problem_root.is_dir():
+        checks.append(_validation_check("pass", "题目目录", str(problem_root)))
+    else:
+        checks.append(_validation_check("fail", "题目目录", "题目目录不存在。"))
+        can_run_sample = False
+
+    pjson_path = problem_root / "problem.json"
+    if pjson_path.is_file():
+        try:
+            problem_json = _load_problem_json(problem_root)
+            checks.append(_validation_check("pass", "problem.json", "JSON 可以正常解析。"))
+            checks.append(_validate_problem_json_completeness(problem, problem_json))
+        except json.JSONDecodeError as exc:
+            checks.append(_validation_check("fail", "problem.json", f"JSON 解析失败：{exc}"))
+            can_run_sample = False
+            problem_json = {}
+    else:
+        checks.append(_validation_check("fail", "problem.json", "缺少 problem.json。"))
+        can_run_sample = False
+
+    if str(problem.get("title") or "").strip():
+        checks.append(_validation_check("pass", "题目标题", "已填写。"))
+    else:
+        checks.append(_validation_check("fail", "题目标题", "标题不能为空。"))
+
+    statement = str(problem.get("statement") or problem_json.get("description") or "")
+    if len(statement.strip()) >= 20:
+        checks.append(_validation_check("pass", "题面内容", "已填写。"))
+    else:
+        checks.append(_validation_check("fail", "题面内容", "题面过短或为空。"))
+
+    if _publish_protocol_present(problem, problem_json):
+        checks.append(_validation_check("pass", "交互协议与通信格式", "已填写协议说明。"))
+    else:
+        checks.append(_validation_check(
+            "fail",
+            "交互协议与通信格式",
+            "发布前必须填写协议、角色模型或通信格式说明。",
+        ))
+
+    checker_path = problem_root / "checker.cpp"
+    if checker_path.is_file() and checker_path.read_text(
+        encoding="utf-8", errors="replace"
+    ).strip():
+        ok, detail = _compile_checker_for_publish(problem_root)
+        if ok:
+            checks.append(_validation_check("pass", "checker.cpp 编译", "编译通过。"))
+        else:
+            checks.append(_validation_check("fail", "checker.cpp 编译", detail))
+            can_run_sample = False
+    else:
+        checks.append(_validation_check("fail", "checker.cpp", "缺少 checker.cpp 或内容为空。"))
+        can_run_sample = False
+
+    try:
+        time_limit = float(problem.get("time_limit") or 0)
+    except (TypeError, ValueError):
+        time_limit = 0.0
+    try:
+        memory_limit = int(problem.get("memory_limit") or 0)
+    except (TypeError, ValueError):
+        memory_limit = 0
+    if time_limit > 0 and memory_limit >= 32:
+        checks.append(_validation_check(
+            "pass", "资源限制", f"时限 {time_limit:g}s，内存 {memory_limit}MB。"
+        ))
+    else:
+        checks.append(_validation_check("fail", "资源限制", "时限必须为正数，内存至少 32MB。"))
+
+    model = problem_json.get("submission_model", "process_io")
+    if model not in SUBMISSION_MODELS:
+        checks.append(_validation_check("fail", "提交模式", f"未知提交模式：{model}。"))
+        can_run_sample = False
+    elif model == "cpp_functions":
+        header = str(problem_json.get("function_header", {}).get("filename") or "")
+        if header and (problem_root / header).is_file():
+            checks.append(_validation_check("pass", "函数式头文件", header))
+        else:
+            checks.append(_validation_check(
+                "fail", "函数式头文件", "函数式提交必须提供 function_header.filename 对应的头文件。"
+            ))
+            can_run_sample = False
+    else:
+        checks.append(_validation_check("pass", "提交模式", "传统进程通信。"))
+
+    testcases = problem_json.get("testcases") or []
+    testcase_errors: list[str] = []
+    score_total = 0.0
+    if not isinstance(testcases, list) or not testcases:
+        checks.append(_validation_check("fail", "测试点", "至少需要 1 个正式测试点。"))
+        can_run_sample = False
+    else:
+        for idx, tc in enumerate(testcases, start=1):
+            if not isinstance(tc, dict):
+                testcase_errors.append(f"#{idx} 不是对象")
+                continue
+            rel = str(tc.get("input") or "")
+            try:
+                score = float(tc.get("score", 0))
+            except (TypeError, ValueError):
+                score = -1.0
+            if score < 0:
+                testcase_errors.append(f"#{idx} 分值无效")
+            else:
+                score_total += score
+            path = problem_root / rel
+            try:
+                resolved = path.resolve()
+                root_resolved = problem_root.resolve()
+            except OSError:
+                resolved = path
+                root_resolved = problem_root
+            if not rel:
+                testcase_errors.append(f"#{idx} 缺少 input")
+            elif root_resolved not in (resolved, *resolved.parents):
+                testcase_errors.append(f"#{idx} 路径越界")
+            elif not path.is_file():
+                testcase_errors.append(f"#{idx} 文件不存在：{rel}")
+            elif path.stat().st_size == 0:
+                testcase_errors.append(f"#{idx} 文件为空：{rel}")
+        if testcase_errors:
+            checks.append(_validation_check("fail", "测试点文件", "；".join(testcase_errors[:8])))
+            can_run_sample = False
+        else:
+            checks.append(_validation_check(
+                "pass", "测试点文件", f"{len(testcases)} 个测试点可读取。"
+            ))
+        if score_total <= 0:
+            checks.append(_validation_check("fail", "测试点分值", "分值合计必须大于 0。"))
+        elif abs(score_total - 100.0) > 1e-6:
+            checks.append(_validation_check(
+                "fail", "测试点分值", f"当前分值合计 {score_total:g}，必须调整为 100。"
+            ))
+        else:
+            checks.append(_validation_check("pass", "测试点分值", "分值合计 100。"))
+
+    candidates = _selftest_source_candidates(problem_root)
+    if not candidates:
+        checks.append(_validation_check(
+            "fail",
+            "示例源码",
+            "发布前必须在 samples/ 中提供至少一份能 AC 的示例提交。",
+        ))
+    elif run_sample and can_run_sample:
+        defaults = _default_selftest_form(candidates, problem_json)
+        with tempfile.TemporaryDirectory(prefix="cj-publish-check-") as td:
+            tmp_root = Path(td)
+            alice_src, bob_src, source_info, err = _prepare_selftest_sources(
+                defaults, problem_json, candidates, tmp_root
+            )
+            target_root = None
+            test_index = None
+            test_info = {"label": "全部正式测试点"}
+            if not err:
+                target_root, test_index, test_info, err = _prepare_selftest_target(
+                    defaults, problem_root, problem_json, tmp_root
+                )
+            if err or not (alice_src and bob_src and target_root):
+                checks.append(_validation_check("fail", "示例源码自测", err or "无法准备示例源码。"))
+            else:
+                result = judge(
+                    run_sh=current_app.config["RUN_SH"],
+                    problem_dir=str(target_root),
+                    alice_src=str(alice_src),
+                    bob_src=str(bob_src),
+                    test_index=test_index,
+                    timeout_sec=180.0,
+                    sandbox=True,
+                )
+                status = normalize_status(result.status, float(result.score or 0))
+                detail = (
+                    f"{source_info['alice']}"
+                    + ("" if source_info["same_source"] else f" / {source_info['bob']}")
+                    + f" · {test_info['label']} · {status} {result.score:.0f} · {result.detail}"
+                )
+                if status == "AC":
+                    checks.append(_validation_check("pass", "示例源码自测", detail))
+                else:
+                    checks.append(_validation_check("fail", "示例源码自测", detail))
+    elif candidates:
+        checks.append(_validation_check("warn", "示例源码自测", "前置校验失败，已跳过运行。"))
+
+    return {
+        "checks": checks,
+        "summary": _validation_summary(checks),
+        "problem_json": problem_json,
+    }
+
+
+def _flash_publish_validation(validation: dict, *, saved_as_draft: bool = False) -> None:
+    failures = [c for c in validation["checks"] if c["status"] == "fail"]
+    if not failures:
+        flash("发布前校验通过。", "success")
+        return
+    if saved_as_draft:
+        flash("发布前校验未通过，题目已保存为草稿。", "danger")
+    else:
+        flash("发布前校验未通过，题目未发布。", "danger")
+    for item in failures[:5]:
+        detail = item["detail"]
+        if len(detail) > 180:
+            detail = detail[:180] + "..."
+        flash(f"{item['title']}：{detail}", "danger")
+    if len(failures) > 5:
+        flash(f"还有 {len(failures) - 5} 项失败，请打开发布前校验页查看。", "warning")
+
+
+@bp_problems.route("/admin/markdown-preview", methods=["POST"])
+@admin_required
+def admin_markdown_preview():
+    """后台题面编辑器使用，与正式题面展示共用同一套 Markdown 渲染。"""
+    text = (request.form.get("text") or "")[:200_000]
+    return jsonify({"html": str(render_markdown(text))})
+
+
+def _validation_level_from_messages(messages: list[dict]) -> str:
+    if any(m.get("status") == "fail" for m in messages):
+        return "fail"
+    if any(m.get("status") == "warn" for m in messages):
+        return "warn"
+    return "pass"
+
+
+def _testcase_validation_result(
+    problem: dict,
+    problem_root: Path,
+    problem_json: dict,
+    *,
+    run_sample: bool = False,
+) -> dict:
+    checks: list[dict] = []
+    items: list[dict] = []
+    testcases = problem_json.get("testcases") or []
+    static_ok = True
+
+    if not problem_root.is_dir():
+        return {
+            "checks": [_validation_check("fail", "题目目录", "题目目录不存在。")],
+            "summary": {"pass": 0, "warn": 0, "fail": 1, "total": 1, "can_publish": False},
+            "items": [],
+            "run_sample": run_sample,
+        }
+
+    if not isinstance(testcases, list) or not testcases:
+        return {
+            "checks": [_validation_check("fail", "测试点", "problem.json 中 testcases 为空。")],
+            "summary": {"pass": 0, "warn": 0, "fail": 1, "total": 1, "can_publish": False},
+            "items": [],
+            "run_sample": run_sample,
+        }
+
+    testdata_dir = problem_root / "testdata"
+    known_files = {
+        path.relative_to(problem_root).as_posix()
+        for path in _sorted_testdata_files(testdata_dir)
+    } if testdata_dir.is_dir() else set()
+    referenced: set[str] = set()
+    score_total = 0.0
+    duplicate_inputs: set[str] = set()
+    seen_inputs: set[str] = set()
+
+    try:
+        root_resolved = problem_root.resolve()
+    except OSError:
+        root_resolved = problem_root
+
+    for idx, tc in enumerate(testcases, start=1):
+        messages: list[dict] = []
+        rel = ""
+        score = 0.0
+        preview = ""
+        size = 0
+
+        if not isinstance(tc, dict):
+            messages.append({"status": "fail", "text": "testcases 项必须是对象。"})
+            items.append({
+                "index": idx,
+                "input": "",
+                "score": 0.0,
+                "size": 0,
+                "preview": "",
+                "level": "fail",
+                "messages": messages,
+            })
+            static_ok = False
+            continue
+
+        rel = str(tc.get("input") or "").strip()
+        if rel in seen_inputs:
+            duplicate_inputs.add(rel)
+        if rel:
+            seen_inputs.add(rel)
+
+        try:
+            score = float(tc.get("score", 0))
+        except (TypeError, ValueError):
+            score = -1.0
+        if score < 0:
+            messages.append({"status": "fail", "text": "分值不是非负数字。"})
+        else:
+            score_total += score
+
+        if not rel:
+            messages.append({"status": "fail", "text": "缺少 input 路径。"})
+        else:
+            path = problem_root / rel
+            try:
+                resolved = path.resolve()
+            except OSError:
+                resolved = path
+            if root_resolved not in (resolved, *resolved.parents):
+                messages.append({"status": "fail", "text": "input 路径越界。"})
+            elif not path.is_file():
+                messages.append({"status": "fail", "text": f"文件不存在：{rel}"})
+            else:
+                referenced.add(rel)
+                size = path.stat().st_size
+                if size <= 0:
+                    messages.append({"status": "fail", "text": "测试点文件为空。"})
+                elif size > 2 * 1024 * 1024:
+                    messages.append({"status": "warn", "text": "单个测试点超过 2MB，请确认 checker 读取逻辑和时限。"})
+                try:
+                    with open(path, "rb") as f:
+                        raw = f.read(8192)
+                except OSError as exc:
+                    messages.append({"status": "fail", "text": f"读取失败：{exc}"})
+                    raw = b""
+                if b"\x00" in raw:
+                    messages.append({"status": "fail", "text": "当前系统测试点应为 UTF-8 文本，文件中包含 NUL 字节。"})
+                try:
+                    text = raw.decode("utf-8-sig")
+                    preview_lines = text.strip().replace("\r\n", "\n").replace("\r", "\n").splitlines()
+                    preview = "\n".join(preview_lines[:3])
+                    if len(preview_lines) > 3:
+                        preview += "\n..."
+                    if any(len(line) > 16384 for line in text.splitlines()):
+                        messages.append({"status": "warn", "text": "存在超过 16KB 的超长单行，请确认 checker 能正确读取。"})
+                except UnicodeDecodeError:
+                    messages.append({"status": "fail", "text": "测试点文件不是合法 UTF-8 文本。"})
+
+        if not messages:
+            messages.append({"status": "pass", "text": "路径、编码、大小和分值格式正常。"})
+        level = _validation_level_from_messages(messages)
+        if level == "fail":
+            static_ok = False
+        items.append({
+            "index": idx,
+            "input": rel,
+            "score": score,
+            "size": size,
+            "preview": preview or "（无预览）",
+            "level": level,
+            "messages": messages,
+            "run_status": "",
+            "run_score": None,
+            "run_detail": "",
+        })
+
+    if duplicate_inputs:
+        checks.append(_validation_check("warn", "测试点引用", f"存在重复 input：{', '.join(sorted(duplicate_inputs)[:5])}"))
+    extra_files = sorted(known_files - referenced)
+    if extra_files:
+        checks.append(_validation_check("warn", "未引用文件", f"testdata 中有 {len(extra_files)} 个 .in 文件未写入 problem.json。"))
+
+    if static_ok:
+        checks.append(_validation_check("pass", "测试点文件", f"{len(items)} 个测试点均可读取。"))
+    else:
+        checks.append(_validation_check("fail", "测试点文件", "存在路径、编码或空文件问题，请查看下方逐点结果。"))
+    if score_total <= 0:
+        checks.append(_validation_check("fail", "测试点分值", "分值合计必须大于 0。"))
+        static_ok = False
+    elif abs(score_total - 100.0) > 1e-6:
+        checks.append(_validation_check("fail", "测试点分值", f"当前分值合计 {score_total:g}，发布要求为 100。"))
+        static_ok = False
+    else:
+        checks.append(_validation_check("pass", "测试点分值", "分值合计 100。"))
+
+    if run_sample:
+        candidates = _selftest_source_candidates(problem_root)
+        if not candidates:
+            checks.append(_validation_check("fail", "示例源码逐点运行", "samples/ 中没有可用示例源码。"))
+        elif not static_ok:
+            checks.append(_validation_check("warn", "示例源码逐点运行", "静态校验未通过，已跳过运行。"))
+        else:
+            defaults = _default_selftest_form(candidates, problem_json)
+            sample_failures = 0
+            sample_runs = 0
+            with tempfile.TemporaryDirectory(prefix="cj-testcase-check-") as td:
+                tmp_root = Path(td)
+                alice_src, bob_src, source_info, err = _prepare_selftest_sources(
+                    defaults, problem_json, candidates, tmp_root
+                )
+                if err or not (alice_src and bob_src):
+                    checks.append(_validation_check("fail", "示例源码逐点运行", err or "无法准备示例源码。"))
+                else:
+                    for item in items:
+                        form = dict(defaults)
+                        form["test_index"] = str(item["index"])
+                        target_root, test_index, _test_info, err = _prepare_selftest_target(
+                            form, problem_root, problem_json, tmp_root
+                        )
+                        if err or not target_root:
+                            item["level"] = "fail"
+                            item["messages"].append({"status": "fail", "text": err or "无法准备测试点。"})
+                            sample_failures += 1
+                            continue
+                        result = judge(
+                            run_sh=current_app.config["RUN_SH"],
+                            problem_dir=str(target_root),
+                            alice_src=str(alice_src),
+                            bob_src=str(bob_src),
+                            test_index=test_index,
+                            timeout_sec=180.0,
+                            sandbox=True,
+                        )
+                        status = normalize_status(result.status, float(result.score or 0))
+                        sample_runs += 1
+                        item["run_status"] = status
+                        item["run_score"] = float(result.score or 0)
+                        item["run_detail"] = result.detail or ""
+                        if status == "AC":
+                            item["messages"].append({
+                                "status": "pass",
+                                "text": f"示例源码 {source_info['alice']} 在该点 AC。",
+                            })
+                        else:
+                            item["level"] = "fail"
+                            item["messages"].append({
+                                "status": "fail",
+                                "text": f"示例源码在该点为 {status}：{result.detail}",
+                            })
+                            sample_failures += 1
+                    if sample_runs and sample_failures == 0:
+                        checks.append(_validation_check("pass", "示例源码逐点运行", f"{sample_runs} 个测试点均 AC。"))
+                    elif sample_runs:
+                        checks.append(_validation_check("fail", "示例源码逐点运行", f"{sample_failures} / {sample_runs} 个测试点未 AC。"))
+
+    return {
+        "checks": checks,
+        "summary": _validation_summary(checks),
+        "items": items,
+        "run_sample": run_sample,
+    }
+
+
 def _write_testdata(
     testdata_dir: Path,
     blocks: list[str],
@@ -685,13 +1631,12 @@ def _write_problem_files(
             "ml_manager_mb":  max(256, mem_limit),
         },
         "protocol": protocol,
+        "submission_model": submission_model,
         "testcases": testcases,
     }
     if tags:
         problem_json["tags"] = tags
     problem_json["visibility"] = visibility
-    if submission_model != "process_io":
-        problem_json["submission_model"] = submission_model
     if submission_model == "cpp_functions" and header_filename and header_src:
         (problem_root / header_filename).write_text(header_src, encoding="utf-8")
         problem_json["function_header"] = {"filename": header_filename}
@@ -1012,6 +1957,136 @@ def problem_detail(pid: int):
     )
 
 
+@bp_problems.route("/problem/<int:pid>/checker-selftest", methods=["GET", "POST"])
+@admin_required
+def problem_checker_selftest(pid: int):
+    db = get_db()
+    row = db.execute("SELECT * FROM problems WHERE id = ?", (pid,)).fetchone()
+    if row is None:
+        return render_template("error.html", code=404, msg=f"题目 #{pid} 不存在"), 404
+
+    problem = dict(row)
+    problem["display_no"] = _problem_display_no(
+        db, pid, include_unpublished=True
+    )
+    problem_root = _problem_root(problem["problem_dir"])
+    if not problem_root.is_dir():
+        return render_template("error.html", code=404, msg="题目目录不存在"), 404
+
+    try:
+        problem_json = _load_problem_json(problem_root)
+    except json.JSONDecodeError as exc:
+        return render_template(
+            "error.html",
+            code=500,
+            msg=f"problem.json 解析失败：{exc}",
+        ), 500
+
+    candidates = _selftest_source_candidates(problem_root)
+    testcase_items = _testcase_items(problem_root / "testdata", problem_json)
+    defaults = _default_selftest_form(candidates, problem_json)
+    form = defaults
+    result = None
+    error = ""
+
+    if request.method == "POST":
+        form = _selftest_form_from_request(defaults)
+        if not (problem_root / "checker.cpp").is_file():
+            error = "checker.cpp 不存在，无法运行自测。"
+        elif not (problem_root / "problem.json").is_file():
+            error = "problem.json 不存在，无法运行自测。"
+        else:
+            with tempfile.TemporaryDirectory(prefix="cj-selftest-") as td:
+                tmp_root = Path(td)
+                alice_src, bob_src, source_info, error = _prepare_selftest_sources(
+                    form, problem_json, candidates, tmp_root
+                )
+                target_root = None
+                test_index = None
+                test_info = {"mode": form.get("test_mode") or "official"}
+                if not error:
+                    target_root, test_index, test_info, error = _prepare_selftest_target(
+                        form, problem_root, problem_json, tmp_root
+                    )
+                if not error and alice_src and bob_src and target_root:
+                    judge_result = judge(
+                        run_sh=current_app.config["RUN_SH"],
+                        problem_dir=str(target_root),
+                        alice_src=str(alice_src),
+                        bob_src=str(bob_src),
+                        test_index=test_index,
+                        timeout_sec=180.0,
+                        sandbox=form.get("sandbox") == "1",
+                    )
+                    result = _selftest_result_payload(
+                        judge_result, source_info, test_info
+                    )
+                    flash("checker 自测已完成。", "success")
+
+        if error:
+            flash(error, "danger")
+
+    return render_template(
+        "checker_selftest.html",
+        problem=problem,
+        problem_json=problem_json,
+        form=form,
+        source_candidates=candidates,
+        testcase_items=testcase_items,
+        result=result,
+        error=error,
+    ), (400 if error else 200)
+
+
+@bp_problems.route("/problem/<int:pid>/publish-check", methods=["GET"])
+@admin_required
+def problem_publish_check(pid: int):
+    db = get_db()
+    row = db.execute("SELECT * FROM problems WHERE id = ?", (pid,)).fetchone()
+    if row is None:
+        return render_template("error.html", code=404, msg=f"题目 #{pid} 不存在"), 404
+
+    problem = dict(row)
+    problem["display_no"] = _problem_display_no(
+        db, pid, include_unpublished=True
+    )
+    problem_root = _problem_root(problem["problem_dir"])
+    validation = _run_publish_validation(problem, problem_root, run_sample=True)
+    return render_template(
+        "publish_check.html",
+        problem=problem,
+        validation=validation,
+        visibility_labels=PROBLEM_VISIBILITY_LABELS,
+    )
+
+
+@bp_problems.route("/problem/<int:pid>/publish", methods=["POST"])
+@admin_required
+def problem_publish(pid: int):
+    db = get_db()
+    row = db.execute("SELECT * FROM problems WHERE id = ?", (pid,)).fetchone()
+    if row is None:
+        return render_template("error.html", code=404, msg=f"题目 #{pid} 不存在"), 404
+
+    problem = dict(row)
+    problem_root = _problem_root(problem["problem_dir"])
+    validation = _run_publish_validation(problem, problem_root, run_sample=True)
+    if not validation["summary"]["can_publish"]:
+        _flash_publish_validation(validation)
+        return redirect(url_for("problems.problem_publish_check", pid=pid))
+
+    db.execute("UPDATE problems SET visibility = 'published' WHERE id = ?", (pid,))
+    db.commit()
+    try:
+        _set_problem_json_visibility(problem_root, "published")
+    except (OSError, json.JSONDecodeError) as exc:
+        flash(f"题目已发布，但 problem.json 状态写入失败：{exc}", "warning")
+        return redirect(url_for("problems.problem_detail", pid=pid))
+
+    flash("发布前校验通过，题目已发布。", "success")
+    return redirect(url_for("problems.problem_detail", pid=pid))
+
+
 @bp_problems.route("/problem/<int:pid>/rejudge", methods=["POST"])
 @admin_required
 def problem_rejudge(pid: int):
@@ -1221,14 +2296,40 @@ def problem_testcases(pid: int):
 
         return redirect(url_for("problems.problem_testcases", pid=pid))
 
-    problem_json = _load_problem_json(problem_root)
+    testcase_validation = None
+    validate_mode = (request.args.get("validate") or "").strip().lower()
+    try:
+        problem_json = _load_problem_json(problem_root)
+    except json.JSONDecodeError as exc:
+        problem_json = {}
+        if validate_mode:
+            testcase_validation = {
+                "checks": [_validation_check("fail", "problem.json", f"JSON 解析失败：{exc}")],
+                "summary": {
+                    "pass": 0,
+                    "warn": 0,
+                    "fail": 1,
+                    "total": 1,
+                    "can_publish": False,
+                },
+                "items": [],
+                "run_sample": validate_mode == "sample",
+            }
     testcase_items = _testcase_items(testdata_dir, problem_json)
+    if testcase_validation is None and validate_mode in {"static", "sample"}:
+        testcase_validation = _testcase_validation_result(
+            problem,
+            problem_root,
+            problem_json,
+            run_sample=validate_mode == "sample",
+        )
     return render_template(
         "problem_testcases.html",
         problem=problem,
         testcase_items=testcase_items,
         testcase_count=len(testcase_items),
         score_total=sum(float(item["score"]) for item in testcase_items),
+        testcase_validation=testcase_validation,
     )
 
 
@@ -1282,6 +2383,7 @@ def problem_new():
         problem_root = _problem_root(slug)
         n += 1
 
+    requested_publish = fields["visibility"] == "published"
     _write_problem_files(
         problem_root=problem_root,
         slug=slug,
@@ -1300,6 +2402,17 @@ def problem_new():
         blocks=zip_blocks,
         prev_json=None,
     )
+    if requested_publish:
+        validation_problem = _publish_validation_problem(fields)
+        validation = _run_publish_validation(
+            validation_problem, problem_root, run_sample=True
+        )
+        if validation["summary"]["can_publish"]:
+            flash("发布前校验通过。", "success")
+        else:
+            fields["visibility"] = "draft"
+            _set_problem_json_visibility(problem_root, "draft")
+            _flash_publish_validation(validation, saved_as_draft=True)
 
     db = get_db()
     sample_input, sample_output = _first_sample(fields["samples"])
@@ -1388,6 +2501,7 @@ def problem_edit(pid: int):
         flash("题目目录不存在，无法保存。", "danger")
         return redirect(url_for("problems.problem_detail", pid=pid))
 
+    requested_publish = fields["visibility"] == "published"
     _write_problem_files(
         problem_root=problem_root,
         slug=problem["problem_dir"],
@@ -1407,6 +2521,17 @@ def problem_edit(pid: int):
         test_scores=_testcase_scores(prev_json, len(blocks)),
         prev_json=prev_json,
     )
+    if requested_publish:
+        validation_problem = _publish_validation_problem(fields, problem)
+        validation = _run_publish_validation(
+            validation_problem, problem_root, run_sample=True
+        )
+        if validation["summary"]["can_publish"]:
+            flash("发布前校验通过。", "success")
+        else:
+            fields["visibility"] = "draft"
+            _set_problem_json_visibility(problem_root, "draft")
+            _flash_publish_validation(validation, saved_as_draft=True)
 
     sample_input, sample_output = _first_sample(fields["samples"])
     samples_json = json.dumps(fields["samples"], ensure_ascii=False)

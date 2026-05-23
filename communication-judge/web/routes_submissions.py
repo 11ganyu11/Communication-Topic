@@ -546,12 +546,20 @@ def admin_judge_queue():
         LIMIT 80
         """
     ).fetchall()
+    queue_backend = {
+        "backend": "SQLite",
+        "db_path": current_app.config["DB_PATH"],
+        "workers": int(current_app.config.get("JUDGE_WORKERS", 1)),
+        "retry": "最多 3 次，失败后按 15-300 秒退避重试",
+        "scope": "单 Web 进程/单机原型；多机部署建议迁移 Redis/Celery/RQ",
+    }
     return render_template(
         "admin_judge.html",
         counts=counts,
         job_counts=job_counts,
         rows=rows,
         job_rows=job_rows,
+        queue_backend=queue_backend,
         queue_pending=judge_queue.pending_count(),
         workers=int(current_app.config.get("JUDGE_WORKERS", 1)),
     )

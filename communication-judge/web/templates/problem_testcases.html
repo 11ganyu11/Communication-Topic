@@ -23,6 +23,10 @@
         <a class="btn btn-outline-secondary"
            href="{{ url_for('problems.problem_edit', pid=problem.id) }}">编辑题目</a>
         <a class="btn btn-outline-primary"
+           href="{{ url_for('problems.problem_testcases', pid=problem.id, validate='static') }}">校验格式</a>
+        <a class="btn btn-primary"
+           href="{{ url_for('problems.problem_testcases', pid=problem.id, validate='sample') }}">示例逐点自测</a>
+        <a class="btn btn-outline-primary"
            href="{{ url_for('problems.problem_detail', pid=problem.id) }}">返回题面</a>
     </div>
 </div>
@@ -57,6 +61,90 @@
         </div>
     </form>
 </div>
+
+{% if testcase_validation %}
+<div class="app-card mb-4 overflow-hidden">
+    <div class="app-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span>{{ '测试点格式 + 示例逐点自测' if testcase_validation.run_sample else '测试点格式校验' }}</span>
+        <div class="publish-check-counts">
+            <span class="publish-check-count publish-check-count--pass">通过 {{ testcase_validation.summary.pass }}</span>
+            <span class="publish-check-count publish-check-count--warn">提醒 {{ testcase_validation.summary.warn }}</span>
+            <span class="publish-check-count publish-check-count--fail">失败 {{ testcase_validation.summary.fail }}</span>
+        </div>
+    </div>
+    <div class="publish-check-list border-bottom">
+        {% for check in testcase_validation.checks %}
+        <div class="publish-check-item publish-check-item--{{ check.status }}">
+            <div class="publish-check-item__status">
+                {% if check.status == 'pass' %}通过{% elif check.status == 'warn' %}提醒{% else %}失败{% endif %}
+            </div>
+            <div>
+                <div class="publish-check-item__title">{{ check.title }}</div>
+                {% if check.detail %}
+                <pre class="publish-check-item__detail">{{ check.detail }}</pre>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% if testcase_validation['items'] %}
+    <div class="table-responsive">
+        <table class="table table-sm table-clean mb-0 align-middle testcase-validation-table">
+            <thead class="table-light">
+                <tr>
+                    <th style="width:80px">编号</th>
+                    <th style="width:120px">状态</th>
+                    <th>输入文件</th>
+                    <th style="width:90px">分值</th>
+                    <th style="width:100px">大小</th>
+                    <th>校验结果</th>
+                    {% if testcase_validation.run_sample %}
+                    <th style="width:110px">示例结果</th>
+                    {% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for tc in testcase_validation['items'] %}
+                <tr class="tc-row--{{ 'ac' if tc.level == 'pass' else 'fail' if tc.level == 'fail' else '' }}">
+                    <td>#{{ tc.index }}</td>
+                    <td>
+                        <span class="testcase-validation-status testcase-validation-status--{{ tc.level }}">
+                            {% if tc.level == 'pass' %}通过{% elif tc.level == 'warn' %}提醒{% else %}失败{% endif %}
+                        </span>
+                    </td>
+                    <td>
+                        <div class="fw-semibold">{{ tc.input or '—' }}</div>
+                        <pre class="mb-0 testcase-preview mt-1">{{ tc.preview }}</pre>
+                    </td>
+                    <td>{{ "%.4g"|format(tc.score) }}</td>
+                    <td class="text-muted small">{{ tc.size | fmt_file_size }}</td>
+                    <td>
+                        <div class="testcase-validation-messages">
+                            {% for msg in tc.messages %}
+                            <span class="testcase-validation-message testcase-validation-message--{{ msg.status }}">
+                                {{ msg.text }}
+                            </span>
+                            {% endfor %}
+                        </div>
+                    </td>
+                    {% if testcase_validation.run_sample %}
+                    <td>
+                        {% if tc.run_status %}
+                        <span class="verdict verdict-{{ tc.run_status | lower }}">{{ tc.run_status }}</span>
+                        <div class="text-muted small">{{ "%.0f"|format(tc.run_score) }} 分</div>
+                        {% else %}
+                        <span class="text-muted small">未运行</span>
+                        {% endif %}
+                    </td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</div>
+{% endif %}
 
 <form id="delete-selected-form" method="post" class="mb-0">
     <input type="hidden" name="action" value="delete_selected">

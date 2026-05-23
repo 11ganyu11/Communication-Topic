@@ -123,6 +123,131 @@
         });
     }
 
+    var markdownRoot = document.querySelector("[data-markdown-preview-root]");
+    if (markdownRoot) {
+        var markdownSource = markdownRoot.querySelector("[data-markdown-source]");
+        var markdownPreview = markdownRoot.querySelector("[data-markdown-preview]");
+        var markdownState = markdownRoot.querySelector("[data-markdown-preview-state]");
+        var markdownPreviewUrl = markdownRoot.getAttribute("data-preview-url");
+        var markdownTimer = null;
+        var lastMarkdownText = markdownSource ? markdownSource.value : "";
+        var setMarkdownState = function (text) {
+            if (markdownState) markdownState.textContent = text;
+        };
+        var escapeHtml = function (text) {
+            return (text || "").replace(/[&<>"']/g, function (ch) {
+                return ({
+                    "&": "&amp;",
+                    "<": "&lt;",
+                    ">": "&gt;",
+                    "\"": "&quot;",
+                    "'": "&#39;"
+                })[ch];
+            });
+        };
+        var fallbackMarkdown = function (text) {
+            var html = escapeHtml(text || "");
+            html = html.replace(/^### (.*)$/gm, "<h3>$1</h3>");
+            html = html.replace(/^## (.*)$/gm, "<h2>$1</h2>");
+            html = html.replace(/^# (.*)$/gm, "<h2>$1</h2>");
+            html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
+            html = html.split(/\n{2,}/).map(function (block) {
+                if (/^\s*<h[23]>/.test(block)) return block;
+                return "<p>" + block.replace(/\n/g, "<br>") + "</p>";
+            }).join("");
+            return html || '<p class="text-muted mb-0">暂无预览</p>';
+        };
+        var updateMarkdownPreview = function () {
+            if (!markdownSource || !markdownPreview) return;
+            var text = markdownSource.value || "";
+            if (text === lastMarkdownText && markdownPreview.innerHTML.trim()) return;
+            lastMarkdownText = text;
+            setMarkdownState("正在预览…");
+            if (!markdownPreviewUrl || typeof fetch === "undefined") {
+                markdownPreview.innerHTML = fallbackMarkdown(text);
+                setMarkdownState("实时预览");
+                return;
+            }
+            var body = new URLSearchParams();
+            body.set("text", text);
+            fetch(markdownPreviewUrl, {
+                method: "POST",
+                headers: {
+                    "Accept": "application/json",
+                    "Content-Type": "application/x-www-form-urlencoded"
+                },
+                body: body.toString()
+            }).then(function (resp) {
+                if (!resp.ok) throw new Error("preview failed");
+                return resp.json();
+            }).then(function (data) {
+                markdownPreview.innerHTML = data.html || '<p class="text-muted mb-0">暂无预览</p>';
+                setMarkdownState("实时预览");
+            }).catch(function () {
+                markdownPreview.innerHTML = fallbackMarkdown(text);
+                setMarkdownState("本地预览");
+            });
+        };
+        if (markdownSource) {
+            markdownSource.addEventListener("input", function () {
+                clearTimeout(markdownTimer);
+                markdownTimer = setTimeout(updateMarkdownPreview, 220);
+            });
+        }
+    }
+
+    var protocolTemplateSelect = document.querySelector("[data-protocol-template]");
+    var insertProtocolTemplateBtn = document.querySelector("[data-insert-protocol-template]");
+    var protocolFields = {
+        mode: document.querySelector("[data-protocol-mode]"),
+        doc: document.querySelector("[data-protocol-doc]"),
+        roles: document.querySelector("[data-protocol-roles]"),
+        format: document.querySelector("[data-protocol-format]"),
+        messages: document.querySelector("[data-protocol-messages]")
+    };
+    var protocolTemplates = {
+        line_text: {
+            mode: "line_text",
+            doc: "评测器分别启动 Alice 与 Bob。两端通过标准输入读取评测器发送的命令，并通过标准输出返回一行文本消息；每次输出后必须 flush。",
+            roles: "Alice 根据私有输入生成给 Bob 的消息；Bob 根据自己的私有输入和收到的消息输出答案。评测器负责转发合法消息并统计通信次数。",
+            format: "一行一条消息，字段用空格分隔。建议命令形如 BIT 0、BIT 1、ANSWER x。评测器只接受题面定义过的命令。",
+            messages: "限制最大消息数、单条消息长度和超时时间。非法命令、缺少 flush 或提前退出均判为 WA。"
+        },
+        binary_u32le: {
+            mode: "binary_u32le",
+            doc: "消息使用二进制帧：4 字节小端无符号长度 + payload。评测器读取完整帧后再转发或判定。",
+            roles: "Alice 与 Bob 不直接互连，所有二进制帧都经过 checker。checker 可检查帧长度、payload 内容和总通信量。",
+            format: "每条消息先写入 uint32 little-endian 长度，再写入对应字节串。长度不得超过题目限制，空 payload 需要明确说明是否允许。",
+            messages: "限制最大帧数、总字节数、单帧字节数和等待超时。长度越界、帧不完整或 payload 不符合协议均判为 WA。"
+        },
+        cpp_functions: {
+            mode: "cpp_functions",
+            doc: "选手只提交 C++ 函数实现，不写 main。系统编译时自动链接交互驱动，checker 通过函数接口模拟 Alice/Bob 的通信过程。",
+            roles: "题目提供头文件声明 Alice/Bob 需要实现的函数。checker 调用函数并验证返回值、消息内容或通信轮数。",
+            format: "在头文件中明确函数签名、参数含义、返回值约束和可调用次数。函数式题建议避免全局未初始化状态造成多测污染。",
+            messages: "约束函数返回范围、异常行为、总调用次数和内存使用。签名不匹配会编译失败，非法返回值判为 WA。"
+        }
+    };
+    if (protocolTemplateSelect && insertProtocolTemplateBtn) {
+        insertProtocolTemplateBtn.addEventListener("click", function () {
+            var key = protocolTemplateSelect.value;
+            var tpl = protocolTemplates[key];
+            if (!tpl) return;
+            var hasContent = Object.keys(protocolFields).some(function (name) {
+                return protocolFields[name] && protocolFields[name].value.trim();
+            });
+            if (hasContent && !window.confirm("当前协议字段已有内容，是否覆盖为模板？")) {
+                return;
+            }
+            Object.keys(protocolFields).forEach(function (name) {
+                if (!protocolFields[name]) return;
+                protocolFields[name].value = tpl[name] || "";
+                protocolFields[name].dispatchEvent(new Event("input"));
+            });
+            if (protocolFields.mode) protocolFields.mode.focus();
+        });
+    }
+
     var sourceFile = document.querySelector("[data-source-file]");
     var sourceCode = document.querySelector("[data-source-code]");
     var sourceMeter = document.querySelector("[data-source-meter]");

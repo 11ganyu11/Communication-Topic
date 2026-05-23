@@ -1,6 +1,8 @@
 """Prototype operations routes: dashboard and submission maintenance."""
 from __future__ import annotations
 
+import os
+import platform
 import shutil
 from pathlib import Path
 
@@ -68,6 +70,83 @@ def _judge_monitor(db) -> dict:
     }
 
 
+def _isolate_cgroup_status() -> dict:
+    isolate_bin = os.environ.get("CJ_ISOLATE_BIN", "isolate")
+    isolate_path = shutil.which(isolate_bin)
+    cg_file = Path("/run/isolate/cgroup")
+    if not isolate_path:
+        return {
+            "available": False,
+            "label": "不可用",
+            "detail": f"找不到 {isolate_bin}",
+        }
+    if not cg_file.is_file():
+        return {
+            "available": False,
+            "label": "rlimit-only",
+            "detail": "未发现 /run/isolate/cgroup，当前会回退到 rlimit。",
+        }
+    try:
+        root = cg_file.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        return {
+            "available": False,
+            "label": "rlimit-only",
+            "detail": f"无法读取 cgroup 配置：{exc}",
+        }
+    root_path = Path(root)
+    if not root or "init.scope" in root or not (root_path / "cpuset.cpus").is_file():
+        return {
+            "available": False,
+            "label": "rlimit-only",
+            "detail": "cgroup 不满足 isolate --cg 要求。",
+        }
+    return {
+        "available": True,
+        "label": "isolate/cgroup",
+        "detail": root,
+    }
+
+
+def _sandbox_status() -> dict:
+    sandbox_enabled = os.environ.get("CJ_SANDBOX", "1") != "0"
+    isolate = _isolate_cgroup_status()
+    seccomp = os.environ.get("CJ_SECCOMP", "auto")
+    no_net = os.environ.get("CJ_NO_NET", "1")
+    max_proc = os.environ.get("CJ_MAX_PROC", "256")
+    fsize_kb = os.environ.get("CJ_FSIZE_KB", "65536")
+    warnings: list[str] = []
+
+    if not sandbox_enabled:
+        mode = "none"
+        warnings.append("CJ_SANDBOX=0，未启用 isolate，当前只依赖 judge 进程内限制。")
+    elif isolate["available"]:
+        mode = "isolate"
+    else:
+        mode = "rlimit-only"
+        warnings.append(isolate["detail"])
+
+    if platform.system() != "Linux":
+        warnings.append("非 Linux 环境无法完整使用 fork/rlimit/seccomp。")
+    if seccomp in {"0", "false", "FALSE", "off", "OFF"}:
+        warnings.append("seccomp 已关闭。")
+    else:
+        warnings.append("Python/Java 包装脚本默认跳过 seccomp，只使用 isolate/rlimit/禁网约束。")
+    if no_net not in {"1", "true", "TRUE", "on", "ON"}:
+        warnings.append("CJ_NO_NET 未开启，选手进程可能保留网络命名空间。")
+
+    return {
+        "mode": mode,
+        "sandbox_enabled": sandbox_enabled,
+        "isolate": isolate,
+        "seccomp": seccomp,
+        "no_net": no_net,
+        "max_proc": max_proc,
+        "fsize_kb": fsize_kb,
+        "warnings": warnings,
+    }
+
+
 @bp_admin.route("/")
 @admin_required
 def dashboard():
@@ -86,6 +165,7 @@ def dashboard():
         "admin_dashboard.html",
         stats=_admin_stats(db),
         monitor=_judge_monitor(db),
+        sandbox=_sandbox_status(),
         queue_pending=judge_queue.pending_count(),
         workers=int(current_app.config.get("JUDGE_WORKERS", 1)),
         recent_problems=recent_problems,

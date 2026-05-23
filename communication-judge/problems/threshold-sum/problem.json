@@ -2,6 +2,7 @@
   "name": "threshold-sum",
   "title": "阈值求和判断",
   "type": "communication",
+  "submission_model": "process_io",
   "description": "Alice 知 x，Bob 知 y 与阈值 T（0≤x,y≤max_value）。Bob 判断 x+y≥T 是否成立，输出 GE 1 或 GE 0；Alice 以 BIT 流传递 x。",
   "limits": {
     "tl_alice_sec": 1.0,

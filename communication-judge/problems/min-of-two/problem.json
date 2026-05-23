@@ -2,6 +2,7 @@
     "name": "min-of-two",
     "title": "两数最小值",
     "type": "communication",
+    "submission_model": "process_io",
     "description": "Alice 知道 a、b，用 1 个 bit 告诉 Bob「最小值是 a 还是 b」，Bob 输出 MIN 值。",
     "limits": {
         "tl_alice_sec": 1.0,

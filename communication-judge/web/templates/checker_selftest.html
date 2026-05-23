@@ -1,0 +1,342 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge_compact as status_badge %}
+{% block title %}checker 自测 - {{ problem.title }}{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+            <a href="{{ url_for('problems.problem_list') }}">通信题</a>
+        </li>
+        <li class="breadcrumb-item">
+            <a href="{{ url_for('problems.problem_detail', pid=problem.id) }}">{{ problem.title }}</a>
+        </li>
+        <li class="breadcrumb-item active">checker 自测</li>
+    </ol>
+</nav>
+
+<div class="page-header">
+    <div>
+        <h2 class="page-title">checker 在线自测</h2>
+        <div class="page-subtitle">
+            #{{ problem.display_no }} · {{ problem.title }}
+        </div>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-outline-secondary"
+           href="{{ url_for('problems.problem_edit', pid=problem.id) }}">编辑题目</a>
+        <a class="btn btn-outline-primary"
+           href="{{ url_for('problems.problem_detail', pid=problem.id) }}">返回题面</a>
+    </div>
+</div>
+
+<form method="post" class="app-card app-card-body mb-4 checker-selftest-form"
+      data-judging-form data-judging-text="正在运行 checker 自测">
+    <div class="selftest-section">
+        <div class="selftest-section__title">选手源码</div>
+        <div class="selftest-choice-row mb-3" data-selftest-source-mode>
+            <label class="selftest-choice">
+                <input class="form-check-input" type="radio" name="source_mode"
+                       value="sample" {% if form.source_mode != 'paste' %}checked{% endif %}>
+                <span>
+                    <strong>使用 samples/ 示例代码</strong>
+                    <small>适合回归检查已保存的正确/错误样例。</small>
+                </span>
+            </label>
+            <label class="selftest-choice">
+                <input class="form-check-input" type="radio" name="source_mode"
+                       value="paste" {% if form.source_mode == 'paste' %}checked{% endif %}>
+                <span>
+                    <strong>在线粘贴源码</strong>
+                    <small>无需保存到题目目录，运行后自动丢弃。</small>
+                </span>
+            </label>
+        </div>
+
+        <div data-selftest-panel="sample">
+            {% if source_candidates %}
+            <div class="row g-3">
+                <div class="col-lg-6">
+                    <label class="form-label">Alice 示例</label>
+                    <select class="form-select" name="alice_sample">
+                        {% for item in source_candidates %}
+                        <option value="{{ item.rel }}" {% if form.alice_sample == item.rel %}selected{% endif %}>
+                            {{ item.rel }} · {{ item.language }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-lg-6">
+                    <label class="form-label">Bob 示例</label>
+                    <select class="form-select" name="bob_sample">
+                        {% for item in source_candidates %}
+                        <option value="{{ item.rel }}" {% if form.bob_sample == item.rel %}selected{% endif %}>
+                            {{ item.rel }} · {{ item.language }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                    <div class="form-text">单文件通信题可让 Alice/Bob 选择同一个源码。</div>
+                </div>
+            </div>
+            {% else %}
+            <div class="selftest-empty-hint">
+                当前题目目录没有可用的 <code>samples/</code> 示例源码，请切换为在线粘贴源码。
+            </div>
+            {% endif %}
+        </div>
+
+        <div data-selftest-panel="paste">
+            <div class="row g-3">
+                <div class="col-lg-6">
+                    <label class="form-label">Alice 文件名</label>
+                    <input class="form-control" name="alice_filename"
+                           value="{{ form.alice_filename or 'communication.cpp' }}"
+                           placeholder="communication.cpp">
+                </div>
+                <div class="col-lg-6">
+                    <label class="form-label">Bob 文件名</label>
+                    <input class="form-control" name="bob_filename"
+                           value="{{ form.bob_filename or form.alice_filename or 'communication.cpp' }}"
+                           placeholder="communication.cpp">
+                </div>
+                <div class="col-lg-6">
+                    <label class="form-label">Alice 源码</label>
+                    <textarea class="form-control font-monospace source-code-textarea"
+                              name="alice_code" rows="13"
+                              placeholder="粘贴 Alice 或单文件通信源码">{{ form.alice_code }}</textarea>
+                </div>
+                <div class="col-lg-6">
+                    <label class="form-label">Bob 源码</label>
+                    <textarea class="form-control font-monospace source-code-textarea"
+                              name="bob_code" rows="13"
+                              placeholder="留空则复用 Alice 源码">{{ form.bob_code }}</textarea>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <hr class="my-4">
+
+    <div class="selftest-section">
+        <div class="selftest-section__title">测试点</div>
+        <div class="selftest-choice-row mb-3" data-selftest-test-mode>
+            <label class="selftest-choice">
+                <input class="form-check-input" type="radio" name="test_mode"
+                       value="official" {% if form.test_mode != 'custom' %}checked{% endif %}>
+                <span>
+                    <strong>使用正式测试点</strong>
+                    <small>可跑全部，也可只跑一个测试点。</small>
+                </span>
+            </label>
+            <label class="selftest-choice">
+                <input class="form-check-input" type="radio" name="test_mode"
+                       value="custom" {% if form.test_mode == 'custom' %}checked{% endif %}>
+                <span>
+                    <strong>临时测试点</strong>
+                    <small>只用于本次自测，不写入题库。</small>
+                </span>
+            </label>
+        </div>
+
+        <div data-selftest-panel="official">
+            <label class="form-label">运行范围</label>
+            <select class="form-select" name="test_index">
+                <option value="" {% if not form.test_index %}selected{% endif %}>全部测试点</option>
+                {% for tc in testcase_items %}
+                <option value="{{ tc.index }}" {% if form.test_index|string == tc.index|string %}selected{% endif %}>
+                    #{{ tc.index }} · {{ tc.filename }} · {{ "%.4g"|format(tc.score) }} 分
+                </option>
+                {% endfor %}
+            </select>
+            {% if not testcase_items %}
+            <div class="form-text text-danger">当前没有正式测试点，请先管理测试点或使用临时测试点。</div>
+            {% endif %}
+        </div>
+
+        <div data-selftest-panel="custom">
+            <label class="form-label">临时测试点输入</label>
+            <textarea class="form-control font-monospace" name="custom_test_input" rows="7"
+                      placeholder="输入单个测试点内容">{{ form.custom_test_input }}</textarea>
+        </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mt-4">
+        <label class="form-check mb-0">
+            <input class="form-check-input" type="checkbox" name="sandbox" value="1"
+                   {% if form.sandbox == '1' %}checked{% endif %}>
+            <span class="form-check-label">启用沙盒与资源限制</span>
+        </label>
+        <button type="submit" class="btn btn-primary px-4" data-judging-button>开始自测</button>
+    </div>
+</form>
+
+{% if result %}
+<div class="status-hero mb-4 status-hero--{{ result.status | lower }}">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+        <div>
+            <div class="text-muted small mb-1">checker 自测结果</div>
+            <h2 class="mb-2">{{ status_badge(result.status) }} <span class="fs-5">{{ "%.0f"|format(result.score) }} 分</span></h2>
+            {% if result.detail %}
+            <p class="result-hint mb-0">{{ result.detail }}</p>
+            {% endif %}
+        </div>
+        <dl class="selftest-result-meta mb-0">
+            <dt>源码</dt>
+            <dd>
+                {{ result.source.alice }}
+                {% if not result.source.same_source %} / {{ result.source.bob }}{% endif %}
+            </dd>
+            <dt>测试</dt>
+            <dd>{{ result.target.label }}</dd>
+            <dt>Sandbox</dt>
+            <dd>{{ result.sandbox or '—' }}</dd>
+            <dt>耗时</dt>
+            <dd>{{ result.elapsed_sec | fmt_time_used }}</dd>
+        </dl>
+    </div>
+</div>
+
+{% if result.testcases %}
+<div class="app-card mb-4 overflow-hidden">
+    <div class="app-card-header">测试点结果</div>
+    <table class="table table-clean mb-0 testcase-table">
+        <thead class="table-light">
+            <tr>
+                <th>#</th>
+                <th>输入文件</th>
+                <th>结果</th>
+                <th>得分</th>
+                <th>说明</th>
+                <th>用时</th>
+                <th>内存</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for tc in result.testcases %}
+            <tr class="{% if tc.status == 'AC' %}tc-row--ac{% elif tc.status %}tc-row--fail{% endif %}">
+                <td>{{ tc.index }}</td>
+                <td class="text-muted small">{{ tc.input }}</td>
+                <td>
+                    {% if tc.status %}
+                    <span class="verdict verdict-{{ tc.status | lower }}">{{ tc.status }}</span>
+                    {% else %}—{% endif %}
+                </td>
+                <td>{{ "%.0f"|format(tc.score) }} / {{ "%.0f"|format(tc.full_score) }}</td>
+                <td class="text-muted small testcase-message">{{ tc.message if tc.message else '—' }}</td>
+                <td class="text-muted small">
+                    {% if tc.time_sec is defined and tc.time_sec is not none %}{{ tc.time_sec | fmt_time_used }}{% else %}—{% endif %}
+                </td>
+                <td class="text-muted small">
+                    {% if tc.memory_kb is defined and tc.memory_kb is not none %}{{ tc.memory_kb | fmt_memory }}{% else %}—{% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+{% if result.communication_trace.total %}
+<div class="app-card mb-4 overflow-hidden">
+    <div class="app-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span>通信过程</span>
+        <span class="text-muted small">
+            共 {{ result.communication_trace.total }} 条消息{% if result.communication_trace.omitted %}，显示前 {{ result.communication_trace.limit }} 条{% endif %}
+        </span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-clean mb-0 communication-trace-table">
+            <thead class="table-light">
+                <tr>
+                    <th>#</th>
+                    <th>来源</th>
+                    <th>测试点</th>
+                    <th>方向</th>
+                    <th>类型</th>
+                    <th>字节</th>
+                    <th>内容</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ev in result.communication_trace.events %}
+                <tr>
+                    <td class="text-muted">{{ ev.seq }}</td>
+                    <td>
+                        <span class="trace-layer trace-layer--{{ ev.layer }}">
+                            {{ '底层 fd' if ev.layer == 'fd' else '协议接口' }}
+                        </span>
+                    </td>
+                    <td class="text-muted small">
+                        {% if ev.test_index %}#{{ ev.test_index }}{% else %}—{% endif %}
+                    </td>
+                    <td>
+                        <span class="trace-endpoint trace-endpoint--{{ ev.from_class }}">{{ ev.from }}</span>
+                        <span class="trace-arrow">→</span>
+                        <span class="trace-endpoint trace-endpoint--{{ ev.to_class }}">{{ ev.to }}</span>
+                    </td>
+                    <td>
+                        <span class="meta-pill">
+                            {% if ev.kind == 'binary' %}二进制{% elif ev.kind == 'fd' %}字节块{% else %}行文本{% endif %}
+                        </span>
+                    </td>
+                    <td class="text-muted small">{{ ev.bytes }}</td>
+                    <td>
+                        <code class="trace-payload">{{ ev.payload if ev.payload else '∅' }}</code>
+                        {% if ev.truncated %}
+                        <span class="trace-truncated">已截断</span>
+                        {% endif %}
+                        {% if ev.payload_hex and (ev.kind == 'binary' or ev.kind == 'fd') %}
+                        <details class="trace-hex">
+                            <summary>HEX · {{ ev.payload_len }} B</summary>
+                            <code>{{ ev.payload_hex }}</code>
+                        </details>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+<div class="app-card mb-4">
+    <div class="app-card-header d-flex justify-content-between align-items-center">
+        <span>评测器日志</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary"
+                data-copy-target="#checker-selftest-log">复制日志</button>
+    </div>
+    <div class="app-card-body">
+        <pre class="mb-0 log-panel" id="checker-selftest-log">{{ result.raw_output or '(空)' }}</pre>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    function bindMode(groupSelector) {
+        var group = document.querySelector(groupSelector);
+        if (!group) return;
+        var radios = Array.prototype.slice.call(group.querySelectorAll('input[type="radio"]'));
+        var refresh = function () {
+            var current = "";
+            radios.forEach(function (radio) {
+                if (radio.checked) current = radio.value;
+            });
+            radios.forEach(function (radio) {
+                var panel = document.querySelector('[data-selftest-panel="' + radio.value + '"]');
+                if (panel) panel.classList.toggle("d-none", radio.value !== current);
+            });
+        };
+        radios.forEach(function (radio) {
+            radio.addEventListener("change", refresh);
+        });
+        refresh();
+    }
+    bindMode("[data-selftest-source-mode]");
+    bindMode("[data-selftest-test-mode]");
+})();
+</script>
+{% endblock %}

@@ -1,6 +1,9 @@
 {
+  "name": "binary-ping",
   "title": "Binary Ping-Pong",
+  "type": "communication",
   "problem_dir": "binary-ping",
+  "description": "Alice 与 Bob 双向交换二进制帧，Bob 最终确认 secret 是否完整传回。",
   "protocol": {
     "mode": "binary_u32le",
     "description": "每条消息为 4 字节小端长度 + 载荷；Alice 与 Bob 双向交换二进制帧"

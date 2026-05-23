@@ -271,11 +271,16 @@ def parse_communication_trace(
             byte_count = int(data.get("bytes") or 0)
         except (TypeError, ValueError):
             byte_count = 0
+        try:
+            payload_len = int(data.get("payload_len") or len(payload.encode("utf-8")))
+        except (TypeError, ValueError):
+            payload_len = 0
 
         events.append({
             "seq": seq,
             "test_index": current_test,
             "test_input": current_input,
+            "layer": str(data.get("layer") or "api"),
             "peer": _trace_endpoint_label(str(data.get("peer") or "")),
             "from": _trace_endpoint_label(src),
             "to": _trace_endpoint_label(dst),
@@ -284,12 +289,39 @@ def parse_communication_trace(
             "direction": direction,
             "kind": str(data.get("kind") or "line"),
             "bytes": byte_count,
+            "payload_len": payload_len,
             "payload": payload,
+            "payload_hex": str(data.get("payload_hex") or ""),
             "truncated": truncated,
         })
 
+    groups: list[dict[str, Any]] = []
+    group_by_key: dict[int | str, dict[str, Any]] = {}
+    for ev in events:
+        test_index = ev.get("test_index")
+        key: int | str = int(test_index) if test_index else "global"
+        if key not in group_by_key:
+            if test_index:
+                test_input = str(ev.get("test_input") or "")
+                label = f"测试点 #{test_index}"
+                if test_input:
+                    label += f"（{test_input}）"
+            else:
+                label = "未归属测试点"
+            group = {
+                "key": key,
+                "test_index": test_index,
+                "test_input": ev.get("test_input") or "",
+                "label": label,
+                "events": [],
+            }
+            group_by_key[key] = group
+            groups.append(group)
+        group_by_key[key]["events"].append(ev)
+
     return {
         "events": events,
+        "groups": groups,
         "total": total,
         "omitted": max(0, total - len(events)),
         "limit": max_events,

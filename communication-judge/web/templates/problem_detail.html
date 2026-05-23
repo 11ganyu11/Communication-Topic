@@ -39,6 +39,10 @@
                href="{{ url_for('problems.problem_edit', pid=problem.id) }}">编辑题目</a>
             <a class="btn btn-outline-secondary"
                href="{{ url_for('problems.problem_testcases', pid=problem.id) }}">测试点</a>
+            <a class="btn btn-outline-primary"
+               href="{{ url_for('problems.problem_checker_selftest', pid=problem.id) }}">checker 自测</a>
+            <a class="btn btn-outline-success"
+               href="{{ url_for('problems.problem_publish_check', pid=problem.id) }}">发布前校验</a>
             {% endif %}
         </div>
         {% if is_admin %}

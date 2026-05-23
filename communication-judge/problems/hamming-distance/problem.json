@@ -2,6 +2,7 @@
   "name": "hamming-distance",
   "title": "两串汉明距离",
   "type": "communication",
+  "submission_model": "process_io",
   "description": "Alice 持有 01 串 a，Bob 持有 01 串 b（同长 n≤32）。Bob 输出两串汉明距离；不知 a，须通过 Alice 的 BIT 通信获取信息。",
   "limits": {
     "tl_alice_sec": 1.0,

@@ -2,6 +2,7 @@
   "name": "set-intersection",
   "title": "集合交集大小",
   "type": "communication",
+  "submission_model": "process_io",
   "description": "01 串表示集合（下标为元素）。Alice 持 a，Bob 持 b，互不知对方集合。Bob 输出 |A∩B|；Alice 至多 n 条 BIT 通信。",
   "limits": {
     "tl_alice_sec": 1.0,

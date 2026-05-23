@@ -2,6 +2,7 @@
     "name": "relay-bit",
     "title": "传递 1 个比特",
     "type": "communication",
+    "submission_model": "process_io",
     "description": "Alice 知道秘密比特 s∈{0,1}，必须在 1 个 bit 内传给 Bob，Bob 输出还原结果。",
     "limits": {
         "tl_alice_sec": 1.0,

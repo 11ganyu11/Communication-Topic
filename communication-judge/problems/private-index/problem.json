@@ -2,6 +2,7 @@
   "name": "private-index",
   "title": "私有下标查询",
   "type": "communication",
+  "submission_model": "process_io",
   "description": "Alice 持有 01 串 s，Bob 只知道下标 k（0-indexed）。Alice 通过 BIT 通信让 Bob 输出 s[k]；通信量至多 n 条 BIT + DONE。",
   "limits": {
     "tl_alice_sec": 1.0,

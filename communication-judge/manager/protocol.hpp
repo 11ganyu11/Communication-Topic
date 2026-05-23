@@ -152,6 +152,20 @@ inline std::string json_escape_sample(const char* data, size_t len, size_t max_l
     return out;
 }
 
+inline std::string hex_sample(const char* data, size_t len, size_t max_len) {
+    static const char* digits = "0123456789abcdef";
+    size_t n = std::min(len, max_len);
+    std::string out;
+    out.reserve(n * 3);
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = static_cast<unsigned char>(data[i]);
+        if (i) out.push_back(' ');
+        out.push_back(digits[c >> 4]);
+        out.push_back(digits[c & 0x0f]);
+    }
+    return out;
+}
+
 inline void trace_message(const std::string& peer,
                           const std::string& direction,
                           const char* kind,
@@ -162,17 +176,21 @@ inline void trace_message(const std::string& peer,
     size_t max_len = trace_payload_limit();
     bool truncated = payload_len > max_len;
     std::string escaped = json_escape_sample(payload, payload_len, max_len);
+    std::string hexed = hex_sample(payload, payload_len, max_len);
     long long seq = ++g_trace_seq();
     std::fprintf(
         stderr,
         "[cj-trace] {\"seq\":%lld,\"peer\":\"%s\",\"direction\":\"%s\","
-        "\"kind\":\"%s\",\"bytes\":%zu,\"payload\":\"%s\",\"truncated\":%s}\n",
+        "\"kind\":\"%s\",\"bytes\":%zu,\"payload_len\":%zu,"
+        "\"payload\":\"%s\",\"payload_hex\":\"%s\",\"truncated\":%s}\n",
         seq,
         json_escape_sample(peer.data(), peer.size(), peer.size()).c_str(),
         json_escape_sample(direction.data(), direction.size(), direction.size()).c_str(),
         kind,
         wire_bytes,
+        payload_len,
         escaped.c_str(),
+        hexed.c_str(),
         truncated ? "true" : "false"
     );
     std::fflush(stderr);

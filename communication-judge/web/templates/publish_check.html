@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}发布前校验 - {{ problem.title }}{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+            <a href="{{ url_for('problems.problem_list') }}">通信题</a>
+        </li>
+        <li class="breadcrumb-item">
+            <a href="{{ url_for('problems.problem_detail', pid=problem.id) }}">{{ problem.title }}</a>
+        </li>
+        <li class="breadcrumb-item active">发布前校验</li>
+    </ol>
+</nav>
+
+<div class="page-header">
+    <div>
+        <h2 class="page-title">发布前校验</h2>
+        <div class="page-subtitle">
+            #{{ problem.display_no }} · {{ problem.title }} · 当前状态 {{ visibility_labels[problem.visibility] }}
+        </div>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-outline-secondary"
+           href="{{ url_for('problems.problem_edit', pid=problem.id) }}">编辑题目</a>
+        <a class="btn btn-outline-primary"
+           href="{{ url_for('problems.problem_checker_selftest', pid=problem.id) }}">checker 自测</a>
+        <a class="btn btn-outline-primary"
+           href="{{ url_for('problems.problem_detail', pid=problem.id) }}">返回题面</a>
+    </div>
+</div>
+
+<div class="publish-check-summary mb-4 publish-check-summary--{% if validation.summary.can_publish %}pass{% else %}fail{% endif %}">
+    <div>
+        <div class="text-muted small mb-1">校验结果</div>
+        {% if validation.summary.can_publish %}
+        <h3 class="mb-1">可以发布</h3>
+        <p class="mb-0 text-muted">没有阻塞发布的问题，警告项可按需要继续优化。</p>
+        {% else %}
+        <h3 class="mb-1">暂不能发布</h3>
+        <p class="mb-0 text-muted">请先处理失败项，再重新运行校验。</p>
+        {% endif %}
+    </div>
+    <div class="publish-check-counts">
+        <span class="publish-check-count publish-check-count--pass">通过 {{ validation.summary.pass }}</span>
+        <span class="publish-check-count publish-check-count--warn">警告 {{ validation.summary.warn }}</span>
+        <span class="publish-check-count publish-check-count--fail">失败 {{ validation.summary.fail }}</span>
+    </div>
+    {% if validation.summary.can_publish and problem.visibility != 'published' %}
+    <form method="post" action="{{ url_for('problems.problem_publish', pid=problem.id) }}"
+          class="mb-0"
+          data-judging-form data-judging-text="正在发布"
+          onsubmit="return confirm('校验通过后将公开该题目，继续发布吗？');">
+        <button type="submit" class="btn btn-success" data-judging-button>通过并发布</button>
+    </form>
+    {% endif %}
+</div>
+
+<div class="app-card overflow-hidden">
+    <div class="app-card-header">校验项目</div>
+    <div class="publish-check-list">
+        {% for item in validation.checks %}
+        <div class="publish-check-item publish-check-item--{{ item.status }}">
+            <div class="publish-check-item__status">
+                {% if item.status == 'pass' %}通过{% elif item.status == 'warn' %}警告{% else %}失败{% endif %}
+            </div>
+            <div class="publish-check-item__main">
+                <div class="publish-check-item__title">{{ item.title }}</div>
+                {% if item.detail %}
+                <pre class="publish-check-item__detail mb-0">{{ item.detail }}</pre>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

@@ -53,7 +53,10 @@
         <div class="monitor-grid">
             <div>
                 <div class="text-muted small">沙盒配置</div>
-                <div class="fw-semibold">isolate/rlimit + seccomp(auto)</div>
+                <div class="fw-semibold">
+                    {{ sandbox.mode }}
+                    <span class="text-muted small">+ seccomp({{ sandbox.seccomp }})</span>
+                </div>
             </div>
             <div>
                 <div class="text-muted small">Job 等待 / 运行 / 失败</div>
@@ -75,6 +78,42 @@
                 </div>
             </div>
         </div>
+    </div>
+</div>
+
+<div class="app-card mb-4">
+    <div class="app-card-header">沙箱能力自检</div>
+    <div class="app-card-body">
+        <div class="sandbox-grid mb-3">
+            <div>
+                <div class="text-muted small">运行模式</div>
+                <div class="fw-semibold">{{ sandbox.mode }}</div>
+            </div>
+            <div>
+                <div class="text-muted small">isolate/cgroup</div>
+                <div class="fw-semibold">
+                    {{ '可用' if sandbox.isolate.available else sandbox.isolate.label }}
+                </div>
+                <div class="text-muted small">{{ sandbox.isolate.detail }}</div>
+            </div>
+            <div>
+                <div class="text-muted small">禁网</div>
+                <div class="fw-semibold">{{ '开启' if sandbox.no_net in ('1', 'true', 'TRUE', 'on', 'ON') else '未开启' }}</div>
+            </div>
+            <div>
+                <div class="text-muted small">进程 / 文件限制</div>
+                <div class="fw-semibold">{{ sandbox.max_proc }} 进程 · {{ sandbox.fsize_kb }} KB</div>
+            </div>
+        </div>
+        {% if sandbox.warnings %}
+        <div class="sandbox-warning-list">
+            {% for item in sandbox.warnings %}
+            <div class="sandbox-warning-item">{{ item }}</div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-muted small">当前未发现沙箱配置警告。</div>
+        {% endif %}
     </div>
 </div>
 

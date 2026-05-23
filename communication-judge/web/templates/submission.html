@@ -136,41 +136,64 @@ document.documentElement.dataset.submissionStatusUrl =
             共 {{ communication_trace.total }} 条消息{% if communication_trace.omitted %}，显示前 {{ communication_trace.limit }} 条{% endif %}
         </span>
     </div>
-    <div class="table-responsive">
-        <table class="table table-clean mb-0 communication-trace-table">
-            <thead class="table-light">
-                <tr>
-                    <th>#</th>
-                    <th>测试点</th>
-                    <th>方向</th>
-                    <th>类型</th>
-                    <th>字节</th>
-                    <th>内容</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for ev in communication_trace.events %}
-                <tr>
-                    <td class="text-muted">{{ ev.seq }}</td>
-                    <td class="text-muted small">
-                        {% if ev.test_index %}#{{ ev.test_index }}{% else %}—{% endif %}
-                    </td>
-                    <td>
-                        <span class="trace-endpoint trace-endpoint--{{ ev.from_class }}">{{ ev.from }}</span>
-                        <span class="trace-arrow">→</span>
-                        <span class="trace-endpoint trace-endpoint--{{ ev.to_class }}">{{ ev.to }}</span>
-                    </td>
-                    <td>
-                        <span class="meta-pill">{{ '二进制' if ev.kind == 'binary' else '行文本' }}</span>
-                    </td>
-                    <td class="text-muted small">{{ ev.bytes }}</td>
-                    <td>
-                        <code class="trace-payload">{{ ev.payload if ev.payload else '∅' }}</code>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+    <div class="trace-group-list">
+        {% for group in communication_trace.groups %}
+        <details class="trace-group" {% if loop.first %}open{% endif %}>
+            <summary>
+                <span class="trace-group__title">{{ group.label }}</span>
+                <span class="trace-group__count">{{ group.events|length }} 条消息</span>
+            </summary>
+            <div class="table-responsive">
+                <table class="table table-clean mb-0 communication-trace-table">
+                    <thead class="table-light">
+                        <tr>
+                            <th>#</th>
+                            <th>来源</th>
+                            <th>方向</th>
+                            <th>类型</th>
+                            <th>字节</th>
+                            <th>内容</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for ev in group.events %}
+                        <tr>
+                            <td class="text-muted">{{ ev.seq }}</td>
+                            <td>
+                                <span class="trace-layer trace-layer--{{ ev.layer }}">
+                                    {{ '底层 fd' if ev.layer == 'fd' else '协议接口' }}
+                                </span>
+                            </td>
+                            <td>
+                                <span class="trace-endpoint trace-endpoint--{{ ev.from_class }}">{{ ev.from }}</span>
+                                <span class="trace-arrow">→</span>
+                                <span class="trace-endpoint trace-endpoint--{{ ev.to_class }}">{{ ev.to }}</span>
+                            </td>
+                            <td>
+                                <span class="meta-pill">
+                                    {% if ev.kind == 'binary' %}二进制{% elif ev.kind == 'fd' %}字节块{% else %}行文本{% endif %}
+                                </span>
+                            </td>
+                            <td class="text-muted small">{{ ev.bytes }}</td>
+                            <td>
+                                <code class="trace-payload">{{ ev.payload if ev.payload else '∅' }}</code>
+                                {% if ev.truncated %}
+                                <span class="trace-truncated">已截断</span>
+                                {% endif %}
+                                {% if ev.payload_hex and (ev.kind == 'binary' or ev.kind == 'fd') %}
+                                <details class="trace-hex">
+                                    <summary>HEX · {{ ev.payload_len }} B</summary>
+                                    <code>{{ ev.payload_hex }}</code>
+                                </details>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        {% endfor %}
     </div>
     {% if communication_trace.omitted %}
     <div class="app-card-body border-top text-muted small">

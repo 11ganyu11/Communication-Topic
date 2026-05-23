@@ -56,6 +56,31 @@
     </div>
 </div>
 
+<div class="app-card mb-4">
+    <div class="app-card-header">队列后端</div>
+    <div class="app-card-body">
+        <div class="queue-backend-grid">
+            <div>
+                <div class="text-muted small">后端</div>
+                <div class="fw-semibold">{{ queue_backend.backend }}</div>
+            </div>
+            <div>
+                <div class="text-muted small">Worker</div>
+                <div class="fw-semibold">{{ queue_backend.workers }}</div>
+            </div>
+            <div>
+                <div class="text-muted small">失败重试</div>
+                <div class="fw-semibold">{{ queue_backend.retry }}</div>
+            </div>
+            <div>
+                <div class="text-muted small">数据库</div>
+                <div class="fw-semibold queue-backend-path">{{ queue_backend.db_path }}</div>
+            </div>
+        </div>
+        <div class="queue-backend-note mt-3">{{ queue_backend.scope }}</div>
+    </div>
+</div>
+
 <div class="app-card mb-4 overflow-hidden">
     <div class="app-card-header d-flex justify-content-between align-items-center">
         <span>持久化 Job</span>
